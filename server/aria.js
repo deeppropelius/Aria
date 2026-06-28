@@ -57,6 +57,50 @@ let activeAgentContext = null;
 let activeAgentSocket = null;
 const activeProcesses = new Map();
 
+// ── Message Queue ─────────────────────────────────────────────────────────
+// Holds pending prompts while a generation is already running.
+// This prevents accidental abort of long-running tasks (e.g. docx generation)
+// when the user sends a second message.
+const messageQueue = [];
+let pipelineRunning = false;
+
+async function enqueuePrompt(socket, data) {
+    messageQueue.push({ socket, data });
+    if (!pipelineRunning) {
+        await drainQueue();
+    }
+}
+
+async function drainQueue() {
+    while (messageQueue.length > 0) {
+        const { socket, data } = messageQueue.shift();
+        pipelineRunning = true;
+
+        console.log(`[Queue] Processing prompt: "${data.prompt}"`);
+        Logger.info(`[Chat UI] Received prompt: "${data.prompt}"`);
+
+        const ctx = new AgentContext(data.prompt, {
+            workspaceDir: WORKSPACE_DIR,
+            history:      contextManager.getHistory(),
+            userProfile:  contextManager.getProfile(),
+        });
+        activeAgentContext = ctx;
+        activeAgentSocket  = socket;
+
+        bus.emit(AGENT_EVENTS.INPUT_RECEIVED, { input: data.prompt });
+
+        try {
+            await pipeline.run(ctx);
+        } catch (err) {
+            console.error('[Queue] Pipeline error:', err.message);
+        } finally {
+            if (activeAgentContext === ctx) activeAgentContext = null;
+            if (activeAgentSocket  === socket) activeAgentSocket = null;
+            pipelineRunning = false;
+        }
+    }
+}
+
 // ── Live Dashboard (HTTP + WebSocket) ────────────────────────────────────
 const WS_PORT    = 4200;
 
@@ -133,40 +177,27 @@ async function handleClientMessage(socket, rawText) {
         console.log("[WebSocket] Raw text received from client:", rawText);
         const data = JSON.parse(rawText);
         if (data.type === 'chat:message' && data.prompt) {
-            // Abort active context if it exists
-            if (activeAgentContext && activeAgentContext.abortController) {
-                console.log("[WebSocket] Aborting previous active AgentContext before starting new prompt");
-                activeAgentContext.abortController.abort();
+            if (pipelineRunning) {
+                // Another task is actively running — queue this message instead of aborting
+                messageQueue.push({ socket, data });
+                Logger.info(`[Queue] Prompt queued (pipeline busy): "${data.prompt}" — position ${messageQueue.length}`);
+                sendWs(socket, {
+                    type: 'chat:queued',
+                    payload: {
+                        prompt: data.prompt,
+                        position: messageQueue.length,
+                        message: `⏳ I'm still working on your previous request. Your message has been queued (position ${messageQueue.length}) and will be answered next.`
+                    }
+                });
+            } else {
+                // Nothing running — process immediately
+                enqueuePrompt(socket, data);
             }
-
-            console.log(`[WebSocket] Processing prompt: "${data.prompt}"`);
-            Logger.info(`[Chat UI] Received prompt: "${data.prompt}"`);
-
-            const ctx = new AgentContext(data.prompt, {
-                workspaceDir:     WORKSPACE_DIR,
-                history:          contextManager.getHistory(),
-                userProfile:      contextManager.getProfile(),
-            });
-            activeAgentContext = ctx;
-            activeAgentSocket = socket;
-
-            // Emit input:received event so dashboard UI updates immediately
-            bus.emit(AGENT_EVENTS.INPUT_RECEIVED, { input: data.prompt });
-
-            // Run pipeline
-            try {
-                await pipeline.run(ctx);
-            } finally {
-                if (activeAgentContext === ctx) {
-                    activeAgentContext = null;
-                }
-                if (activeAgentSocket === socket) {
-                    activeAgentSocket = null;
-                }
-            }
-            console.log(`[WebSocket] Pipeline execution complete for prompt: "${data.prompt}"`);
         }
         else if (data.type === 'chat:stop') {
+            // Clear the queue first so pending messages don't run after abort
+            messageQueue.length = 0;
+            pipelineRunning = false;
             if (activeAgentContext && activeAgentContext.abortController) {
                 console.log("[WebSocket] Explicit Stop Request received. Aborting active generation...");
                 activeAgentContext.abortController.abort();

@@ -541,6 +541,20 @@ function App() {
                     else if (evt.type === 'system:profile_updated') {
                         if (evt.payload.profile) setProfile(evt.payload.profile);
                     }
+                    else if (evt.type === 'chat:queued') {
+                        // User sent a message while a generation was running — show queued notice
+                        const queuedMsg = {
+                            id: Date.now() + Math.random(),
+                            sender: 'ai',
+                            text: evt.payload?.message || '⏳ Your message has been queued and will be answered next.',
+                            timestamp: new Date().toLocaleTimeString(),
+                            pipeline: null
+                        };
+                        setMessages(prev => {
+                            const withoutPending = prev.filter(m => m.id !== 'ai-pending');
+                            return [...withoutPending, queuedMsg];
+                        });
+                    }
                 } catch (err) {
                     console.error("Error parsing WebSocket message:", err);
                 }
