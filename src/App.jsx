@@ -299,7 +299,7 @@ function App() {
     }, [profile]);
 
     useEffect(() => {
-        let reconnectTimeout;
+        let reconnectTimeout, heartbeatInterval;
         const connect = () => {
             if (wsRef.current && (wsRef.current.readyState === WebSocket.CONNECTING || wsRef.current.readyState === WebSocket.OPEN)) {
                 console.log("[WebSocket] Connection already active or opening. Skipping duplicate connection request.");
@@ -321,6 +321,14 @@ function App() {
                     level: 'success',
                     message: 'Dashboard Link Established'
                 });
+
+                // Heartbeat to keep connection alive
+                clearInterval(heartbeatInterval);
+                heartbeatInterval = setInterval(() => {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ type: 'ping' }));
+                    }
+                }, 10000);
 
                 // Sync active session history to the backend on connect
                 const savedSessions = localStorage.getItem('aria_chat_sessions');
@@ -348,6 +356,7 @@ function App() {
             ws.onclose = () => {
                 console.log("[WebSocket] Connection closed");
                 setConnected(false);
+                clearInterval(heartbeatInterval);
                 reconnectTimeout = setTimeout(connect, 2000);
             };
 
@@ -541,6 +550,7 @@ function App() {
         const handleReconnectEvent = () => {
             console.log("[WebSocket] Manual reconnect requested to abort active generation");
             clearTimeout(reconnectTimeout);
+            clearInterval(heartbeatInterval);
             if (wsRef.current) {
                 const oldWs = wsRef.current;
                 oldWs.onclose = null;
@@ -559,6 +569,7 @@ function App() {
             window.removeEventListener('system:reconnect_ws', handleReconnectEvent);
             console.log("[WebSocket] Cleaning up connection");
             clearTimeout(reconnectTimeout);
+            clearInterval(heartbeatInterval);
             if (wsRef.current) {
                 wsRef.current.onopen = null;
                 wsRef.current.onclose = null;

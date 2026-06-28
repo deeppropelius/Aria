@@ -178,6 +178,9 @@ async function handleClientMessage(socket, rawText) {
             contextManager.setHistory(data.history);
             Logger.success(`[Chat UI] Synchronized conversation history with backend (${data.history.length} messages)`);
         }
+        else if (data.type === 'ping') {
+            sendWs(socket, { type: 'pong' });
+        }
         else if (data.type === 'settings:update_workspace' && data.path) {
             WORKSPACE_DIR = path.resolve(data.path);
             if (!fs.existsSync(WORKSPACE_DIR)) fs.mkdirSync(WORKSPACE_DIR, { recursive: true });
