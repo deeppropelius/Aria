@@ -227,6 +227,52 @@ export const reactModel    = (msgs, signal = null)              => callOllamaStr
 export const complexModel  = (msgs, json = true, signal = null) => callOllama(msgs, MODELS.COMPLEX,  json, signal);
 export const verifyModel   = (msgs, signal = null)              => callOllama(msgs, MODELS.VERIFY,   false, signal);
 
+// ── NVIDIA NIM Text Generation (for DocumentMode, replaces Ollama complexModel) ─────
+export async function callNvidiaText(messages, nvidiaApiKey, signal = null) {
+    const NVIDIA_NIM_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
+    const NVIDIA_TEXT_MODEL = 'meta/llama-3.1-70b-instruct';
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 180_000);
+    if (signal) {
+        if (signal.aborted) controller.abort();
+        else signal.addEventListener('abort', () => controller.abort());
+    }
+
+    try {
+        const res = await fetch(NVIDIA_NIM_URL, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${nvidiaApiKey}`,
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify({
+                model: NVIDIA_TEXT_MODEL,
+                messages,
+                temperature: 0.6,
+                top_p: 0.95,
+                max_tokens: 4096,
+                stream: false
+            }),
+            signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (!res.ok) {
+            const errText = await res.text();
+            Logger.error(`NVIDIA NIM [${NVIDIA_TEXT_MODEL}] error ${res.status}: ${errText}`);
+            return null;
+        }
+        const data = await res.json();
+        return data.choices?.[0]?.message?.content ?? null;
+    } catch (err) {
+        clearTimeout(timer);
+        Logger.error(`NVIDIA NIM [${NVIDIA_TEXT_MODEL}] unreachable: ${err.message}`);
+        return null;
+    }
+}
+
+
 // ── Output Stage ────────────────────────────────────────────────────────────
 export class OutputLayer {
     get name() { return 'OutputLayer'; }

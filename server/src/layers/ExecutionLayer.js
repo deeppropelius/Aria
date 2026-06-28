@@ -11,7 +11,7 @@ import Logger            from '../utils/Logger.js';
 import { bus, AGENT_EVENTS } from '../core/EventBus.js';
 import {
     callOllama, callOllamaStream, routerModel, complexModel, verifyModel,
-    extractJson, MODELS
+    callNvidiaText, extractJson, MODELS
 } from './OutputLayer.js';
 import { pluginManager } from '../plugins/PluginManager.js';
 import { contextManager } from './ContextManager.js';
@@ -682,10 +682,20 @@ Choose the theme based on the subject (e.g., emerald for biotech/nature, navy fo
 Make sure the "filename" is a descriptive, clean name ending in .docx (e.g. "hospital_management_system.docx" or "deep_learning_tutorial.docx") based on the document topic. Do not use generic names like "document.docx" or "suggested_filename.docx".
 If the user's request is simple and does NOT need a detailed section-by-section breakdown (e.g. very short, simple question), set "needDetails" to false.`;
 
-        const planRaw = await complexModel([
-            { role: 'system', content: planSys },
-            { role: 'user', content: prompt }
-        ], true, ctx.signal);
+        const useNvidiaForDoc = !!imageApiKey;
+        const planRaw = useNvidiaForDoc
+            ? await callNvidiaText([
+                { role: 'system', content: planSys },
+                { role: 'user', content: prompt }
+              ], imageApiKey, ctx.signal)
+            : await complexModel([
+                { role: 'system', content: planSys },
+                { role: 'user', content: prompt }
+              ], true, ctx.signal);
+
+        if (useNvidiaForDoc) {
+            Logger.debug('[DocumentMode] Using NVIDIA NIM API for document planning.');
+        }
 
         let plan = extractJson(planRaw);
         if (!plan || !Array.isArray(plan.topics)) {
@@ -701,10 +711,8 @@ If the user's request is simple and does NOT need a detailed section-by-section 
             };
         }
 
-        if (!plan.needDetails) {
-            Logger.stage('DocumentMode', 'Details not required, executing reactive response...');
-            return await this._handleReactive(ctx);
-        }
+        // Always generate document details since the user explicitly routed to document mode
+        plan.needDetails = true;
 
         const format = plan.format || 'docx';
         let plannedName = plan.filename || '';
@@ -796,9 +804,9 @@ Instructions:
 }
 `;
 
-            const sectionRaw = await complexModel([
-                { role: 'user', content: nextPrompt }
-            ], true, ctx.signal);
+            const sectionRaw = useNvidiaForDoc
+                ? await callNvidiaText([{ role: 'user', content: nextPrompt }], imageApiKey, ctx.signal)
+                : await complexModel([{ role: 'user', content: nextPrompt }], true, ctx.signal);
 
             let sectionParsed = extractJson(sectionRaw);
             let content = '';

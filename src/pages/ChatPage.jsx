@@ -15,6 +15,7 @@ function ChatPage({
     const [inputText, setInputText] = useState('');
     const [expandedPipelines, setExpandedPipelines] = useState({});
     const [collapsedMessages, setCollapsedMessages] = useState({});
+    const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
     const [previewFile, setPreviewFile] = useState(null); // { name: '...', url: '...' }
     const [previewMaximized, setPreviewMaximized] = useState(false);
     const [loadingPreview, setLoadingPreview] = useState(false);
@@ -614,44 +615,75 @@ function ChatPage({
     const isAriaThinking = messages.length > 0 && messages[messages.length - 1].id === 'ai-pending';
 
     return (
-        <div className="chat-page-layout-wrapper">
+        <div className={`chat-page-layout-wrapper${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
             {/* Left Chat History Panel Sidebar */}
             <div className="chat-sidebar-panel">
-                <button className="new-chat-btn" onClick={createNewSession}>
-                    <Plus size={16} /> New Chat
+                {/* Collapse Toggle Button */}
+                <button
+                    className="sidebar-collapse-btn"
+                    onClick={() => setSidebarCollapsed(p => !p)}
+                    title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                >
+                    <svg
+                        viewBox="0 0 24 24"
+                        width="14"
+                        height="14"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        style={{ transition: 'transform 0.3s', transform: sidebarCollapsed ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                    >
+                        <polyline points="15 18 9 12 15 6" />
+                    </svg>
                 </button>
-                
-                <div className="chat-history-list">
-                    <div className="history-section-title">
-                        <History size={12} /> Conversations
-                    </div>
-                    <div className="sessions-scroll-viewport">
-                        {sessions.map(session => (
-                            <div 
-                                key={session.id} 
-                                className={`chat-session-item ${session.id === activeSessionId ? 'active' : ''}`}
-                                onClick={() => changeActiveSession(session.id)}
-                            >
-                                <MessageSquare size={14} className="session-icon" />
-                                <span className="session-title-text" title={session.title}>
-                                    {session.title}
-                                </span>
-                                {sessions.length > 1 && (
-                                    <button 
-                                        className="delete-session-btn" 
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            deleteSession(session.id);
-                                        }}
-                                        title="Delete Chat"
-                                    >
-                                        <Trash2 size={12} />
-                                    </button>
-                                )}
+
+                {!sidebarCollapsed && (
+                    <>
+                        <button className="new-chat-btn" onClick={createNewSession}>
+                            <Plus size={16} /> New Chat
+                        </button>
+                        
+                        <div className="chat-history-list">
+                            <div className="history-section-title">
+                                <History size={12} /> Conversations
                             </div>
-                        ))}
-                    </div>
-                </div>
+                            <div className="sessions-scroll-viewport">
+                                {sessions.map(session => (
+                                    <div 
+                                        key={session.id} 
+                                        className={`chat-session-item ${session.id === activeSessionId ? 'active' : ''}`}
+                                        onClick={() => changeActiveSession(session.id)}
+                                    >
+                                        <MessageSquare size={14} className="session-icon" />
+                                        <span className="session-title-text" title={session.title}>
+                                            {session.title}
+                                        </span>
+                                        {sessions.length > 1 && (
+                                            <button 
+                                                className="delete-session-btn" 
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    deleteSession(session.id);
+                                                }}
+                                                title="Delete Chat"
+                                            >
+                                                <Trash2 size={12} />
+                                            </button>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </>
+                )}
+
+                {sidebarCollapsed && (
+                    <button className="new-chat-btn-icon" onClick={createNewSession} title="New Chat">
+                        <Plus size={16} />
+                    </button>
+                )}
             </div>
 
             {/* Right Main Conversational Viewport */}
@@ -781,7 +813,7 @@ function ChatPage({
                                                 </button>
                                             )}
 
-                                            {msg.sender === 'ai' && renderInlinePipeline(msg)}
+
                                         </div>
                                     </div>
                                     );
