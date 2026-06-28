@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, MessageSquare, Database, GitBranch, Cpu, Eye, CheckCircle2, ChevronDown, Bot, User, RefreshCw, X, Copy, Trash2, Edit3, RotateCcw, Check, Plus, History, Download, Printer, ZoomIn, ZoomOut, FileText } from 'lucide-react';
+import { Send, Sparkles, MessageSquare, Database, GitBranch, Cpu, Eye, CheckCircle2, ChevronDown, ChevronUp, Bot, User, RefreshCw, X, Copy, Trash2, Edit3, RotateCcw, Check, Plus, History, Download, Printer, ZoomIn, ZoomOut, FileText, Maximize2 } from 'lucide-react';
 
 function ChatPage({ 
     messages, 
@@ -14,7 +14,9 @@ function ChatPage({
 }) {
     const [inputText, setInputText] = useState('');
     const [expandedPipelines, setExpandedPipelines] = useState({});
+    const [collapsedMessages, setCollapsedMessages] = useState({});
     const [previewFile, setPreviewFile] = useState(null); // { name: '...', url: '...' }
+    const [previewMaximized, setPreviewMaximized] = useState(false);
     const [loadingPreview, setLoadingPreview] = useState(false);
     const [zoom, setZoom] = useState(100);
     const [paperTheme, setPaperTheme] = useState('light');
@@ -255,10 +257,17 @@ function ChatPage({
                         {docxFound.map((fileName, idx) => {
                             const fileUrl = `${apiBase}/workspace/${fileName}`;
                             return (
-                                <div key={idx} className="generated-file-download-card">
+                                <div key={idx} className="generated-file-download-card docx-card">
                                     <div className="file-info-group">
                                         <div className="file-icon-wrapper docx">
-                                            <Database size={20} />
+                                            <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
+                                                <rect width="32" height="32" rx="6" fill="#1e4db7"/>
+                                                <text x="5" y="22" fontSize="13" fontWeight="900" fill="white" fontFamily="Arial">W</text>
+                                                <rect x="14" y="8" width="12" height="1.5" rx="0.75" fill="white" opacity="0.7"/>
+                                                <rect x="14" y="12" width="10" height="1.5" rx="0.75" fill="white" opacity="0.5"/>
+                                                <rect x="14" y="16" width="11" height="1.5" rx="0.75" fill="white" opacity="0.5"/>
+                                                <rect x="14" y="20" width="9" height="1.5" rx="0.75" fill="white" opacity="0.4"/>
+                                            </svg>
                                         </div>
                                         <div className="file-details">
                                             <div className="file-name-label">{fileName}</div>
@@ -270,6 +279,7 @@ function ChatPage({
                                             onClick={() => setPreviewFile({ name: fileName, url: fileUrl })}
                                             className="file-preview-action-btn"
                                         >
+                                            <Eye size={13} style={{marginRight: '5px', verticalAlign: 'middle'}} />
                                             Preview
                                         </button>
                                         <a 
@@ -277,6 +287,7 @@ function ChatPage({
                                             download 
                                             className="file-download-action-btn"
                                         >
+                                            <Download size={13} style={{marginRight: '5px', verticalAlign: 'middle'}} />
                                             Download
                                         </a>
                                     </div>
@@ -408,6 +419,13 @@ function ChatPage({
 
     const togglePipeline = (msgId) => {
         setExpandedPipelines(prev => ({
+            ...prev,
+            [msgId]: !prev[msgId]
+        }));
+    };
+
+    const toggleMessageCollapse = (msgId) => {
+        setCollapsedMessages(prev => ({
             ...prev,
             [msgId]: !prev[msgId]
         }));
@@ -659,7 +677,10 @@ function ChatPage({
                             </div>
                         ) : (
                             <div className="messages-list">
-                                {messages.map((msg) => (
+                                {messages.map((msg) => {
+                                    const isLongMsg = msg.sender === 'ai' && msg.text && msg.text.length > 600 && msg.id !== 'ai-pending';
+                                    const isCollapsed = collapsedMessages[msg.id];
+                                    return (
                                     <div key={msg.id} className={`message-bubble-wrapper ${msg.sender}`}>
                                         <div className="message-avatar-circle">
                                             {msg.sender === 'ai' ? (
@@ -717,7 +738,7 @@ function ChatPage({
                                                 )}
                                             </div>
                                             
-                                            <div className="message-content-text">
+                                            <div className={`message-content-text${isLongMsg && isCollapsed ? ' msg-collapsed' : ''}`}>
                                                 {editingMessageId === msg.id ? (
                                                     <div className="message-edit-box">
                                                         <textarea 
@@ -746,10 +767,25 @@ function ChatPage({
                                                 )}
                                             </div>
                                             
+                                            {/* Collapse / Expand toggle for long messages */}
+                                            {isLongMsg && (
+                                                <button
+                                                    className="msg-collapse-toggle-btn"
+                                                    onClick={() => toggleMessageCollapse(msg.id)}
+                                                >
+                                                    {isCollapsed ? (
+                                                        <><ChevronDown size={13} /> Show more</>
+                                                    ) : (
+                                                        <><ChevronUp size={13} /> Collapse</>  
+                                                    )}
+                                                </button>
+                                            )}
+
                                             {msg.sender === 'ai' && renderInlinePipeline(msg)}
                                         </div>
                                     </div>
-                                ))}
+                                    );
+                                })}
                                 <div ref={chatEndRef} />
                             </div>
                         )}
@@ -795,14 +831,25 @@ function ChatPage({
                 </div>
             </div>
 
-            {/* Document Preview Modal */}
             {previewFile && (
-                <div className="docx-preview-modal-overlay" onClick={() => { setPreviewFile(null); setZoom(100); setPaperTheme('light'); }} style={{ zIndex: 100 }}>
-                    <div className="docx-preview-modal-content" onClick={(e) => e.stopPropagation()}>
+                <div className="docx-preview-modal-overlay" onClick={() => { setPreviewFile(null); setZoom(100); setPaperTheme('light'); setPreviewMaximized(false); }} style={{ zIndex: 100 }}>
+                    <div className={`docx-preview-modal-content${previewMaximized ? ' maximized' : ''}`} onClick={(e) => e.stopPropagation()}>
                         <div className="docx-preview-modal-header">
                             <div className="modal-title-group">
-                                <FileText className="modal-docx-icon" size={18} />
-                                <span className="modal-filename">{previewFile.name}</span>
+                                <div className="modal-docx-icon-wrapper">
+                                    <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
+                                        <rect width="32" height="32" rx="5" fill="#1e4db7"/>
+                                        <text x="4" y="22" fontSize="14" fontWeight="900" fill="white" fontFamily="Arial">W</text>
+                                        <rect x="14" y="8" width="12" height="1.5" rx="0.75" fill="white" opacity="0.7"/>
+                                        <rect x="14" y="12" width="10" height="1.5" rx="0.75" fill="white" opacity="0.5"/>
+                                        <rect x="14" y="16" width="11" height="1.5" rx="0.75" fill="white" opacity="0.5"/>
+                                        <rect x="14" y="20" width="9" height="1.5" rx="0.75" fill="white" opacity="0.4"/>
+                                    </svg>
+                                </div>
+                                <div>
+                                    <div className="modal-filename">{previewFile.name}</div>
+                                    <div className="modal-file-subtitle">Microsoft Word Document</div>
+                                </div>
                             </div>
                             
                             {/* Sticky Premium Reading Controls */}
@@ -815,7 +862,7 @@ function ChatPage({
                                     <ZoomIn size={14} />
                                 </button>
                                 <button className="control-btn-preview" onClick={() => setZoom(100)} title="Reset Zoom">
-                                    100%
+                                    Reset
                                 </button>
                                 
                                 <div className="control-divider" />
@@ -884,10 +931,17 @@ function ChatPage({
                             </div>
 
                             <div className="modal-header-actions">
+                                <button 
+                                    className="modal-btn" 
+                                    onClick={() => setPreviewMaximized(p => !p)} 
+                                    title={previewMaximized ? 'Restore' : 'Maximize'}
+                                >
+                                    <Maximize2 size={16} />
+                                </button>
                                 <a href={previewFile.url} download className="modal-btn" title="Download Document">
                                     <Download size={16} />
                                 </a>
-                                <button className="modal-btn close-btn" onClick={() => { setPreviewFile(null); setZoom(100); setPaperTheme('light'); }} title="Close Preview">
+                                <button className="modal-btn close-btn" onClick={() => { setPreviewFile(null); setZoom(100); setPaperTheme('light'); setPreviewMaximized(false); }} title="Close Preview">
                                     <X size={16} />
                                 </button>
                             </div>
@@ -899,8 +953,10 @@ function ChatPage({
                                     <span className="modal-loading-text">Loading document preview...</span>
                                 </div>
                             )}
-                            <div className="docx-viewer-output-wrapper" style={{ width: `${800 * (zoom / 100)}px`, maxWidth: '100%' }}>
-                                <div ref={previewContainerRef}></div>
+                            <div className="docx-pages-scroll">
+                                <div className="docx-viewer-output-wrapper" style={{ width: `${800 * (zoom / 100)}px`, maxWidth: '100%' }}>
+                                    <div ref={previewContainerRef}></div>
+                                </div>
                             </div>
                         </div>
                     </div>
