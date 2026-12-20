@@ -27,6 +27,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Aria.ico"));
         WhatsAppCheckBox.IsChecked = ReadAppPreference("whatsapp", true);
         SlackCheckBox.IsChecked = ReadAppPreference("slack", true);
         OtherAppsCheckBox.IsChecked = ReadAppPreference("otherApps", false);
