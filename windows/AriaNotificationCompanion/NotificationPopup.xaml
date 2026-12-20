@@ -1,0 +1,90 @@
+<Window
+    x:Class="Aria.NotificationCompanion.NotificationPopup"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Aria notification">
+    <Grid Width="420" Height="156" Background="Transparent">
+        <Border
+            Background="#F20E1725"
+            BorderBrush="#FF334155"
+            BorderThickness="1"
+            CornerRadius="18"
+            Padding="18">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border
+                    Width="64"
+                    Height="64"
+                    Background="#2636C4E8"
+                    CornerRadius="18"
+                    VerticalAlignment="Top">
+                    <Image
+                        Width="48"
+                        Height="48"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Stretch="Uniform">
+                        <Image.Source>
+                            <SvgImageSource UriSource="ms-appx:///Assets/star.svg" />
+                        </Image.Source>
+                    </Image>
+                </Border>
+                <Grid Grid.Column="1" Margin="16,0,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock
+                            x:Name="TitleText"
+                            FontSize="18"
+                            FontWeight="SemiBold"
+                            Foreground="#FFF8FAFC"
+                            VerticalAlignment="Center" />
+                        <Border
+                            Background="#2636C4E8"
+                            CornerRadius="8"
+                            Padding="8,3"
+                            VerticalAlignment="Center">
+                            <TextBlock
+                                FontSize="9"
+                                FontWeight="SemiBold"
+                                Foreground="#FF67E8F9"
+                                CharacterSpacing="90"
+                                Text="ALERT" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock
+                        x:Name="MessageText"
+                        Grid.Row="1"
+                        Margin="0,8,0,6"
+                        FontSize="14"
+                        Foreground="#FFE2E8F0"
+                        TextWrapping="Wrap"
+                        VerticalAlignment="Center" />
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="7">
+                        <Ellipse
+                            Width="6"
+                            Height="6"
+                            Fill="#FF67E8F9"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            FontSize="11"
+                            Foreground="#FF94A3B8"
+                            Text="Windows notification" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Border>
+        <Border
+            Width="3"
+            Margin="1,18,0,18"
+            HorizontalAlignment="Left"
+            Background="#FF67E8F9"
+            CornerRadius="2" />
+    </Grid>
+</Window>

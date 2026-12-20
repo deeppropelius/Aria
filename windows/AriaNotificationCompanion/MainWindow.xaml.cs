@@ -1,11 +1,12 @@
 using System.Collections.Generic;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Windows.Data.Xml.Dom;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Media.SpeechSynthesis;
-using Windows.UI.Notifications;
 using Windows.Storage;
+using Windows.UI.Notifications;
 using Windows.UI.Notifications.Management;
 
 namespace Aria.NotificationCompanion;
@@ -16,6 +17,7 @@ public sealed partial class MainWindow : Window
     private readonly MediaPlayer _mediaPlayer = new();
     private readonly Queue<string> _speechQueue = new();
     private readonly HashSet<uint> _announcedNotificationIds = new();
+    private readonly List<NotificationPopup> _activePopups = new();
     private UserNotificationListener? _listener;
     private TaskCompletionSource<bool>? _activePlayback;
     private bool _isListening;
@@ -28,12 +30,18 @@ public sealed partial class MainWindow : Window
         WhatsAppCheckBox.IsChecked = ReadAppPreference("whatsapp", true);
         SlackCheckBox.IsChecked = ReadAppPreference("slack", true);
         OtherAppsCheckBox.IsChecked = ReadAppPreference("otherApps", false);
+        WindowsToastCheckBox.IsChecked = ReadAppPreference("windowsToast", true);
+        CustomPopupCheckBox.IsChecked = ReadAppPreference("customPopup", true);
         WhatsAppCheckBox.Checked += (_, _) => SaveAppPreference("whatsapp", true);
         WhatsAppCheckBox.Unchecked += (_, _) => SaveAppPreference("whatsapp", false);
         SlackCheckBox.Checked += (_, _) => SaveAppPreference("slack", true);
         SlackCheckBox.Unchecked += (_, _) => SaveAppPreference("slack", false);
         OtherAppsCheckBox.Checked += (_, _) => SaveAppPreference("otherApps", true);
         OtherAppsCheckBox.Unchecked += (_, _) => SaveAppPreference("otherApps", false);
+        WindowsToastCheckBox.Checked += (_, _) => SaveAppPreference("windowsToast", true);
+        WindowsToastCheckBox.Unchecked += (_, _) => SaveAppPreference("windowsToast", false);
+        CustomPopupCheckBox.Checked += (_, _) => SaveAppPreference("customPopup", true);
+        CustomPopupCheckBox.Unchecked += (_, _) => SaveAppPreference("customPopup", false);
         _mediaPlayer.MediaEnded += (_, _) => _activePlayback?.TrySetResult(true);
         _mediaPlayer.MediaFailed += (_, args) =>
         {
@@ -69,6 +77,19 @@ public sealed partial class MainWindow : Window
         finally
         {
             EnableButton.IsEnabled = true;
+        }
+    }
+
+    private void TestNotificationsButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (WindowsToastCheckBox.IsChecked == true)
+        {
+            ShowWindowsToast("test app");
+        }
+
+        if (CustomPopupCheckBox.IsChecked == true)
+        {
+            ShowCustomPopup("test app");
         }
     }
 
@@ -183,6 +204,16 @@ public sealed partial class MainWindow : Window
             ActivityList.Items.RemoveAt(ActivityList.Items.Count - 1);
         }
 
+        if (WindowsToastCheckBox.IsChecked == true)
+        {
+            ShowWindowsToast(sourceName);
+        }
+
+        if (CustomPopupCheckBox.IsChecked == true)
+        {
+            ShowCustomPopup(sourceName);
+        }
+
         _speechQueue.Enqueue($"You have a notification from {sourceName}.");
         if (!_isSpeaking)
         {
@@ -214,19 +245,6 @@ public sealed partial class MainWindow : Window
                     StatusText.Text = $"Speech playback failed: {_speechPlaybackError}";
                 }
             }
-
-            private static bool ReadAppPreference(string key, bool fallback)
-            {
-                return ApplicationData.Current.LocalSettings.Values.TryGetValue(key, out var value) &&
-                    value is bool enabled
-                    ? enabled
-                    : fallback;
-            }
-
-            private static void SaveAppPreference(string key, bool enabled)
-            {
-                ApplicationData.Current.LocalSettings.Values[key] = enabled;
-            }
         }
         catch (Exception error)
         {
@@ -241,5 +259,58 @@ public sealed partial class MainWindow : Window
                 _ = PlaySpeechQueueAsync();
             }
         }
+    }
+
+    private void ShowWindowsToast(string sourceName)
+    {
+        try
+        {
+            var message = System.Security.SecurityElement.Escape($"You have a notification from {sourceName}.") ?? string.Empty;
+            var content = new XmlDocument();
+            content.LoadXml(
+                $"<toast><visual><binding template=\"ToastGeneric\"><text>Aria</text><text>{message}</text></binding></visual></toast>");
+            var notifier = ToastNotificationManager.CreateToastNotifier();
+            if (notifier.Setting != NotificationSetting.Enabled)
+            {
+                StatusText.Text = "Windows toasts are disabled for Aria in Windows notification settings.";
+                return;
+            }
+
+            notifier.Show(new ToastNotification(content));
+        }
+        catch (Exception error)
+        {
+            StatusText.Text = $"Could not show the Windows toast: {error.Message}";
+        }
+    }
+
+    private void ShowCustomPopup(string sourceName)
+    {
+        var popup = new NotificationPopup("Aria", $"You have a notification from {sourceName}.");
+        popup.Closed += (_, _) => _activePopups.Remove(popup);
+        _activePopups.Add(popup);
+        try
+        {
+            popup.ShowPopup();
+        }
+        catch (Exception error)
+        {
+            _activePopups.Remove(popup);
+            popup.Close();
+            StatusText.Text = $"Could not show the custom notification: {error.Message}";
+        }
+    }
+
+    private static bool ReadAppPreference(string key, bool fallback)
+    {
+        return ApplicationData.Current.LocalSettings.Values.TryGetValue(key, out var value) &&
+            value is bool enabled
+            ? enabled
+            : fallback;
+    }
+
+    private static void SaveAppPreference(string key, bool enabled)
+    {
+        ApplicationData.Current.LocalSettings.Values[key] = enabled;
     }
 }

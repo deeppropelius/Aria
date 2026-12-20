@@ -2,7 +2,9 @@
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-  IgnorableNamespaces="uap">
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 rescap">
   <Identity Name="Aria.NotificationCompanion" Publisher="CN=AriaDeveloper" Version="1.0.0.0" />
   <Properties>
     <DisplayName>Aria Notification Companion</DisplayName>
@@ -26,6 +28,7 @@
     </Application>
   </Applications>
   <Capabilities>
-    <uap:Capability Name="userNotificationListener" />
+    <uap3:Capability Name="userNotificationListener" />
+    <rescap:Capability Name="runFullTrust" />
   </Capabilities>
 </Package>

@@ -27,14 +27,20 @@
             <CheckBox x:Name="WhatsAppCheckBox" Content="WhatsApp" IsChecked="True" />
             <CheckBox x:Name="SlackCheckBox" Content="Slack" IsChecked="True" />
             <CheckBox x:Name="OtherAppsCheckBox" Content="All other apps" IsChecked="False" />
+            <TextBlock FontWeight="SemiBold" Margin="0,8,0,0" Text="Display as" />
+            <CheckBox x:Name="WindowsToastCheckBox" Content="Windows Action Center toast" IsChecked="True" />
+            <CheckBox x:Name="CustomPopupCheckBox" Content="Custom Aria popup" IsChecked="True" />
         </StackPanel>
 
-        <Button
-            x:Name="EnableButton"
-            Grid.Row="2"
-            HorizontalAlignment="Left"
-            Click="EnableButton_Click"
-            Content="Enable Windows notification access" />
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
+            <Button
+                x:Name="EnableButton"
+                Click="EnableButton_Click"
+                Content="Enable Windows notification access" />
+            <Button
+                Click="TestNotificationsButton_Click"
+                Content="Test both notification styles" />
+        </StackPanel>
 
         <TextBlock
             x:Name="StatusText"
