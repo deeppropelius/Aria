@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { User, Folder, Download, ShieldAlert, CheckCircle, RefreshCw, Palette, Sparkles, Layers, Type, Volume2, Cpu, AlertTriangle, Database } from 'lucide-react';
+import { User, Folder, Download, ShieldAlert, CheckCircle, RefreshCw, Palette, Sparkles, Layers, Type, Volume2, Cpu, AlertTriangle, Database } from '../components/animated-icons/lucide';
 
 function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels = [] }) {
     const [userName, setUserName] = useState(profile?.user_name || 'Deep Rajput');

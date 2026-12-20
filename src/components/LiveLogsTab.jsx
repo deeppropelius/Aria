@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Search, Terminal, Copy, Check, Info, AlertTriangle, Layers, Wrench } from 'lucide-react';
+import { Search, Terminal, Copy, Check, Info, AlertTriangle, Layers, Wrench } from './animated-icons/lucide';
 import { LogIcon, getLogMeta } from './LogIcon';
 
 function LiveLogsTab({ logs = [] }) {

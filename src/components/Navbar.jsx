@@ -13,7 +13,7 @@ import {
     ShieldCheck,
     Zap,
     ChevronLeft,
-} from 'lucide-react';
+} from './animated-icons/lucide';
 
 function Navbar({
     activePage,

@@ -846,13 +846,14 @@ body {
     transform: scale(1.05);
 }
 
-.thinking-status-indicator {
-    font-size: 0.75rem;
-    color: var(--text-dark);
+.chat-current-step {
     display: flex;
     align-items: center;
-    gap: 6px;
-    justify-content: center;
+    gap: 7px;
+    margin-top: 10px;
+    color: var(--cyan);
+    font-size: 0.78rem;
+    font-weight: 550;
 }
 
 /* ──────────────────────────────────────────────────────────────────────────
@@ -7307,8 +7308,8 @@ body {
     box-shadow: 0 6px 20px rgba(244, 63, 94, 0.4);
 }
 
-[data-theme="light"] .thinking-status-indicator {
-    color: var(--text-dark);
+[data-theme="light"] .chat-current-step {
+    color: #0891b2;
 }
 
 /* 12. Light Theme: Pipeline & Inline Step Cards */

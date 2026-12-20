@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Mic, MicOff, Volume2, VolumeX, Sparkles, AlertCircle, Play, Square, RefreshCw, X, MessageSquare, Database, ChevronDown, User, Copy, Check, Download, Printer, ZoomIn, ZoomOut, FileText, ShieldCheck, Zap } from 'lucide-react';
+import { Mic, MicOff, Volume2, VolumeX, Sparkles, AlertCircle, Play, Square, RefreshCw, X, MessageSquare, Database, ChevronDown, User, Copy, Check, Download, Printer, ZoomIn, ZoomOut, FileText, ShieldCheck, Zap } from '../components/animated-icons/lucide';
 import { useWhisperSTT } from '../hooks/useWhisperSTT';
 
 // --- GLSL Shaders ---

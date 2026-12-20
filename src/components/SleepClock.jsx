@@ -20,7 +20,7 @@ import {
     ChevronDown,
     X,
     Power,
-} from 'lucide-react';
+} from './animated-icons/lucide';
 import InteractiveGrid from './InteractiveGrid';
 import './SleepClock.css';
 

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Network, Shield, Activity, AlertTriangle, CheckCircle2, Gauge, RotateCcw } from 'lucide-react';
+import { Network, Shield, Activity, AlertTriangle, CheckCircle2, Gauge, RotateCcw } from './animated-icons/lucide';
 import PipelineVisualizer from './PipelineVisualizer';
 
 function TelemetryTab({ pipelineState, connected, workspaceDir, installedModels = [], profile = {}, modelScores = { scores: [] }, wsRef }) {

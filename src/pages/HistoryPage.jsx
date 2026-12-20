@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { ArrowLeft, MessageSquare, Database, FileText, Clock, Terminal, ChevronDown } from 'lucide-react';
+import { ArrowLeft, MessageSquare, Database, FileText, Clock, Terminal, ChevronDown } from '../components/animated-icons/lucide';
 
 function HistoryPage({
     sessions = [],

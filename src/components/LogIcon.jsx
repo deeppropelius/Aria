@@ -7,7 +7,7 @@ import {
     CheckCircle2,
     Layers,
     GitBranch,
-} from 'lucide-react';
+} from './animated-icons/lucide';
 
 export function getLogMeta(level = 'info') {
     const key = String(level || 'info').toLowerCase();

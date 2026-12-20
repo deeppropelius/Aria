@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { Moon } from 'lucide-react';
+import { Moon } from './components/animated-icons/lucide';
 import Navbar from './components/Navbar';
 import OrbPage from './pages/OrbPage';
 import ChatPage from './pages/ChatPage';

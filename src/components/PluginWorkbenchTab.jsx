@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Play, RefreshCw, Terminal, Image, ZoomIn, Download, Info, Search, Plus, ChevronDown, Copy, Eye, Code, Check, Clock, HardDrive, Globe, ExternalLink, Film, Trash2, AlertCircle } from 'lucide-react';
+import { Play, RefreshCw, Terminal, Image, ZoomIn, Download, Info, Search, Plus, ChevronDown, Copy, Eye, Code, Check, Clock, HardDrive, Globe, ExternalLink, Film, Trash2, AlertCircle } from './animated-icons/lucide';
 
 function getServerHttpBase() {
     const isDev = window.location.hostname === 'localhost' && window.location.port !== '4200';

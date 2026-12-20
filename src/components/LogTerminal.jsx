@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
-import { Terminal, Trash2, ChevronsDown, ChevronUp, Copy, Check, AlertTriangle, AlertCircle } from 'lucide-react';
+import { Terminal, Trash2, ChevronsDown, ChevronUp, Copy, Check, AlertTriangle, AlertCircle } from './animated-icons/lucide';
 import { LogIcon, getLogMeta } from './LogIcon';
 
 const FILTER_OPTIONS = [

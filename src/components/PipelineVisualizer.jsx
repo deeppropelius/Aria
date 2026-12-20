@@ -1,4 +1,4 @@
-import { MessageSquare, Database, GitBranch, Cpu, Eye, Send, Workflow, CheckCircle2, AlertCircle } from 'lucide-react';
+import { MessageSquare, Database, GitBranch, Cpu, Eye, Send, Workflow, CheckCircle2, AlertCircle } from './animated-icons/lucide';
 
 function PipelineVisualizer({ pipelineState }) {
     if (!pipelineState) return null;

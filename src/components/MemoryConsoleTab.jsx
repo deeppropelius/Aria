@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Database, Plus, Edit3, Trash2, Info, User, Network } from 'lucide-react';
+import { Database, Plus, Edit3, Trash2, Info, User, Network } from './animated-icons/lucide';
 
 function MemoryConsoleTab({ profile, connected, wsRef }) {
     const [facts, setFacts] = useState(profile?.known_facts || []);

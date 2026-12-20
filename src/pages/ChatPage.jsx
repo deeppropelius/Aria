@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, MessageSquare, Database, GitBranch, Cpu, Eye, EyeOff, CheckCircle2, ChevronDown, ChevronUp, Bot, User, RefreshCw, X, Copy, Trash2, Edit3, RotateCcw, Check, Plus, History, Download, Printer, ZoomIn, ZoomOut, FileText, Maximize2, Mic, MicOff, ShieldCheck, Zap, MousePointerClick } from 'lucide-react';
+import { Send, Sparkles, MessageSquare, Database, GitBranch, Cpu, Eye, EyeOff, CheckCircle2, ChevronDown, ChevronUp, Bot, User, RefreshCw, X, Copy, Trash2, Edit3, RotateCcw, Check, Plus, History, Download, Printer, ZoomIn, ZoomOut, FileText, Maximize2, Mic, MicOff, ShieldCheck, Zap, MousePointerClick } from '../components/animated-icons/lucide';
 import { useWhisperSTT } from '../hooks/useWhisperSTT';
 import { LogIcon, getLogMeta } from '../components/LogIcon';
+import CompactPipelineProgress from '../components/CompactPipelineProgress';
 
 function ChatPage({ 
     messages, 
@@ -852,6 +853,10 @@ function ChatPage({
                                                 ) : (
                                                     renderMessageContent(msg)
                                                 )}
+
+                                            {msg.id === 'ai-pending' && msg.pipeline && (
+                                                <CompactPipelineProgress pipelineState={msg.pipeline} />
+                                            )}
                                             </div>
                                             
                                             {/* Collapse / Expand toggle for long messages */}
@@ -975,11 +980,6 @@ function ChatPage({
                                 </button>
                             )}
                         </div>
-                        {isAriaThinking && (
-                            <div className="thinking-status-indicator">
-                                <RefreshCw size={12} className="spin" /> Aria is routing and processing your workflow pipeline stages...
-                            </div>
-                        )}
                     </div>
                 </div>
             </div>

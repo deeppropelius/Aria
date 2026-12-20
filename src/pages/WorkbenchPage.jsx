@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Database, Blocks, Activity, ScrollText, X, Eye } from 'lucide-react';
+import { Database, Blocks, Activity, ScrollText, X, Eye } from '../components/animated-icons/lucide';
 import MemoryConsoleTab from '../components/MemoryConsoleTab';
 import PluginWorkbenchTab from '../components/PluginWorkbenchTab';
 import TelemetryTab from '../components/TelemetryTab';
