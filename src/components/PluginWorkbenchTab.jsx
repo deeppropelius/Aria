@@ -1,8 +1,104 @@
-import { useState, useEffect, useRef } from 'react';
-import { Play, RefreshCw, Terminal, Image, ZoomIn, Download, Info, Search, Plus, ChevronDown, X, Copy, Eye, Code, Check } from 'lucide-react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { Play, RefreshCw, Terminal, Image, ZoomIn, Download, Info, Search, Plus, ChevronDown, Copy, Eye, Code, Check, Clock, HardDrive, Globe, ExternalLink, Film, Trash2, AlertCircle } from 'lucide-react';
+
+function getServerHttpBase() {
+    const isDev = window.location.hostname === 'localhost' && window.location.port !== '4200';
+    return isDev ? 'http://localhost:4200' : '';
+}
+
+function buildProxyUrl(rawUrl, download = false) {
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return rawUrl || '';
+    const base = getServerHttpBase();
+    return `${base}/proxy?url=${encodeURIComponent(rawUrl)}${download ? '&download=1' : ''}`;
+}
+
+function formatBytes(bytes = 0) {
+    if (!bytes) return '0 KB';
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function SafeSearchImageCard({ img, onInspect }) {
+    const primaryUrl = buildProxyUrl(img.image || img.thumbnail);
+    const thumbUrl = img.thumbnail && img.thumbnail !== img.image ? buildProxyUrl(img.thumbnail) : '';
+    const originalUrl = img.image || img.thumbnail || img.url;
+    const downloadUrl = buildProxyUrl(originalUrl, true);
+
+    const [stage, setStage] = useState('primary'); // 'primary' | 'thumb' | 'failed'
+    const currentSrc = stage === 'primary' ? primaryUrl : thumbUrl;
+
+    const handleImgError = () => {
+        if (stage === 'primary' && thumbUrl) setStage('thumb');
+        else setStage('failed');
+    };
+
+    if (stage === 'failed' || !currentSrc) {
+        return (
+            <div className="search-image-card is-fallback">
+                <div className="image-fallback-box">
+                    <AlertCircle size={18} />
+                    <span>Preview unavailable</span>
+                    <span className="image-fallback-hint">Blocked or unsupported format</span>
+                    <div className="image-fallback-actions">
+                        <a href={img.url || originalUrl} target="_blank" rel="noopener noreferrer" className="img-mini-btn">
+                            <ExternalLink size={11} /> Open
+                        </a>
+                        <a href={downloadUrl} download className="img-mini-btn">
+                            <Download size={11} /> Save
+                        </a>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div className="search-image-card" onClick={() => onInspect(currentSrc)}>
+            <img src={currentSrc} alt={img.title || 'Image'} loading="lazy" referrerPolicy="no-referrer" onError={handleImgError} />
+            <div className="image-card-hover-actions" onClick={(e) => e.stopPropagation()}>
+                <button type="button" className="img-mini-btn" title="Zoom image" onClick={() => onInspect(currentSrc)}>
+                    <ZoomIn size={11} />
+                </button>
+                <a href={downloadUrl} download className="img-mini-btn" title="Download image">
+                    <Download size={11} />
+                </a>
+            </div>
+            <div className="image-tooltip">{img.title}</div>
+        </div>
+    );
+}
+
+function SafeVideoThumb({ thumbnail, title, duration }) {
+    const [failed, setFailed] = useState(!thumbnail);
+    const proxied = thumbnail ? buildProxyUrl(thumbnail) : '';
+
+    if (failed || !proxied) {
+        return (
+            <div className="video-thumbnail-placeholder">
+                <Film size={24} />
+                <span>Video</span>
+                {duration && <span className="video-duration">{duration}</span>}
+            </div>
+        );
+    }
+    return (
+        <div className="video-thumbnail-wrapper">
+            <img
+                src={proxied}
+                alt={title}
+                className="video-thumbnail"
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                onError={() => setFailed(true)}
+            />
+            {duration && <span className="video-duration">{duration}</span>}
+        </div>
+    );
+}
 
 function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, generatedImgPath, setShowZoomImage }) {
     const dropdownRef = useRef(null);
+    const mediaSessionIdRef = useRef(`wb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
     const [dropdownOpen, setDropdownOpen] = useState(false);
     const [pluginsList, setPluginsList] = useState(() => window.aria_synced_plugins || []);
     const [selectedPlugin, setSelectedPlugin] = useState(() => {
@@ -20,6 +116,12 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
     const [webPage, setWebPage] = useState(1);
     const [imagesPage, setImagesPage] = useState(1);
     const [videosPage, setVideosPage] = useState(1);
+    const [mediaFilter, setMediaFilter] = useState('all'); // 'all' | 'web' | 'images' | 'videos'
+
+    // Temp video preview & download state
+    const [extractingVideoUrl, setExtractingVideoUrl] = useState(null);
+    const [activeTempVideo, setActiveTempVideo] = useState(null);
+    const [videoExtractNotice, setVideoExtractNotice] = useState(null);
 
     // Advanced developer utility states
     const [viewMode, setViewMode] = useState('visual'); // 'visual' | 'raw_json' | 'raw_markdown'
@@ -30,6 +132,103 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
     // Refs to trace pagination category and start time
     const lastRequestCategoryRef = useRef('fresh');
     const lastExecutionStartTimeRef = useRef(null);
+
+    const cleanupTempMedia = useCallback((useBeacon = false) => {
+        const sessionId = mediaSessionIdRef.current;
+        const base = getServerHttpBase();
+        const payload = JSON.stringify({ sessionId });
+
+        if (useBeacon && navigator.sendBeacon) {
+            try {
+                const blob = new Blob([payload], { type: 'application/json' });
+                navigator.sendBeacon(`${base}/api/media/cleanup`, blob);
+                return;
+            } catch {}
+        }
+
+        if (wsRef?.current?.readyState === WebSocket.OPEN) {
+            try { wsRef.current.send(JSON.stringify({ type: 'media:cleanup_temp', sessionId })); } catch {}
+        }
+        fetch(`${base}/api/media/cleanup`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload,
+            keepalive: true,
+        }).catch(() => {});
+    }, [wsRef]);
+
+    // Register media session with WS + delete all temp videos on tab change / unmount / close
+    useEffect(() => {
+        const sessionId = mediaSessionIdRef.current;
+        if (wsRef?.current?.readyState === WebSocket.OPEN) {
+            try { wsRef.current.send(JSON.stringify({ type: 'media:register_session', sessionId })); } catch {}
+        }
+        const handleBeforeUnload = () => cleanupTempMedia(true);
+        window.addEventListener('beforeunload', handleBeforeUnload);
+        window.addEventListener('pagehide', handleBeforeUnload);
+        return () => {
+            window.removeEventListener('beforeunload', handleBeforeUnload);
+            window.removeEventListener('pagehide', handleBeforeUnload);
+            cleanupTempMedia(false);
+        };
+    }, [wsRef, cleanupTempMedia]);
+
+    const handleExtractVideo = async (vid) => {
+        if (!vid?.url || extractingVideoUrl) return;
+        setExtractingVideoUrl(vid.url);
+        setVideoExtractNotice(null);
+        // Clean up any previous temp video first so temp folder stays tiny
+        if (activeTempVideo?.id) {
+            cleanupTempMedia(false);
+            setActiveTempVideo(null);
+        }
+        try {
+            const base = getServerHttpBase();
+            const res = await fetch(`${base}/api/media/extract`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    url: vid.url,
+                    sessionId: mediaSessionIdRef.current,
+                    title: vid.title || 'video',
+                }),
+            });
+            const data = await res.json();
+            if (data.success) {
+                setActiveTempVideo({
+                    ...data,
+                    fullStreamUrl: `${base}${data.streamUrl}`,
+                    fullDownloadUrl: `${base}${data.downloadUrl}`,
+                    sourceUrl: vid.url,
+                });
+            } else {
+                setVideoExtractNotice({
+                    title: vid.title,
+                    error: data.error || 'Could not extract video.',
+                    hint: data.hint || '',
+                    sourceUrl: vid.url,
+                });
+            }
+        } catch (err) {
+            setVideoExtractNotice({
+                title: vid.title,
+                error: err.message || 'Video extraction request failed.',
+                sourceUrl: vid.url,
+            });
+        } finally {
+            setExtractingVideoUrl(null);
+        }
+    };
+
+    const handleDeleteTempVideo = async () => {
+        if (!activeTempVideo?.id) return;
+        try {
+            await fetch(`${getServerHttpBase()}/api/media/temp/${activeTempVideo.sessionId}/${activeTempVideo.id}`, {
+                method: 'DELETE',
+            });
+        } catch {}
+        setActiveTempVideo(null);
+    };
 
     useEffect(() => {
         const handleClickOutside = (event) => {
@@ -81,7 +280,12 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
                                 setWebPage(parsed.page || 1);
                                 setImagesPage(parsed.page || 1);
                                 setVideosPage(parsed.page || 1);
+                                setMediaFilter('all');
                             }
+                        } else if (lastRequestCategoryRef.current === 'fresh') {
+                            setCumulativeWeb([]);
+                            setCumulativeImages([]);
+                            setCumulativeVideos([]);
                         }
                     } catch (err) {
                         console.error('Failed to parse websearch payload:', err);
@@ -174,6 +378,11 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
         setToolResult('Executing plugin on backend...');
         setGeneratedImgPath(null);
         setExecutionTime(null);
+        setVideoExtractNotice(null);
+        if (activeTempVideo?.id) {
+            cleanupTempMedia(false);
+            setActiveTempVideo(null);
+        }
         lastRequestCategoryRef.current = 'fresh';
         lastExecutionStartTimeRef.current = Date.now();
 
@@ -207,6 +416,10 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
             return <div className="search-error-alert">{error}</div>;
         }
 
+        const showImages = (mediaFilter === 'all' || mediaFilter === 'images') && cumulativeImages.length > 0;
+        const showVideos = (mediaFilter === 'all' || mediaFilter === 'videos') && cumulativeVideos.length > 0;
+        const showWeb = (mediaFilter === 'all' || mediaFilter === 'web') && cumulativeWeb.length > 0;
+
         return (
             <div className="gorgeous-search-results">
                 <div className="search-results-header">
@@ -215,43 +428,93 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
                         <h3>Search Results for <span className="query-highlight">"{query}"</span></h3>
                     </div>
                     <div className="search-engine-attribution">
-                        <span className="attribution-label">Search source:</span>
-                        {source === 'DuckDuckGo' ? (
-                            <div className="engine-badge ddg-badge" title="DuckDuckGo (SafeSearch OFF)">
-                                <span className="badge-logo">🦆</span>
-                                <span className="badge-text">DuckDuckGo</span>
-                            </div>
-                        ) : (
-                            <div className="engine-badge yandex-badge" title="Yandex (SafeSearch OFF)">
-                                <span className="badge-logo-y">Y</span>
-                                <span className="badge-text">Yandex</span>
-                            </div>
-                        )}
+                        <span className="attribution-label">Source:</span>
+                        <div className="engine-badge ddg-badge" title={`Results via ${source || 'DuckDuckGo'}`}>
+                            <Globe size={12} />
+                            <span className="badge-text">{source || 'DuckDuckGo'}</span>
+                        </div>
                     </div>
                 </div>
 
-                {cumulativeImages.length > 0 && (
+                {/* Category Filter Chips */}
+                <div className="search-filter-bar">
+                    {[
+                        { id: 'all', label: 'All', count: cumulativeWeb.length + cumulativeImages.length + cumulativeVideos.length },
+                        { id: 'web', label: 'Web', count: cumulativeWeb.length },
+                        { id: 'images', label: 'Images', count: cumulativeImages.length },
+                        { id: 'videos', label: 'Videos', count: cumulativeVideos.length },
+                    ].map(chip => (
+                        <button
+                            key={chip.id}
+                            type="button"
+                            className={`search-filter-chip ${mediaFilter === chip.id ? 'active' : ''}`}
+                            onClick={() => setMediaFilter(chip.id)}
+                        >
+                            <span>{chip.label}</span>
+                            <span className="chip-count">{chip.count}</span>
+                        </button>
+                    ))}
+                </div>
+
+                {/* Active Temp Video Player */}
+                {activeTempVideo && (
+                    <div className="temp-video-player-card">
+                        <div className="temp-video-header">
+                            <div className="temp-video-title-wrap">
+                                <Film size={15} />
+                                <span className="temp-video-title" title={activeTempVideo.title}>{activeTempVideo.title}</span>
+                                <span className="temp-video-meta">
+                                    {formatBytes(activeTempVideo.size)} · {activeTempVideo.method} · auto-deletes on tab switch
+                                </span>
+                            </div>
+                            <div className="temp-video-actions">
+                                <a href={activeTempVideo.fullDownloadUrl} download={activeTempVideo.filename} className="image-action-btn download">
+                                    <Download size={13} /> Download
+                                </a>
+                                <a href={activeTempVideo.sourceUrl} target="_blank" rel="noopener noreferrer" className="image-action-btn">
+                                    <ExternalLink size={13} /> Source
+                                </a>
+                                <button type="button" className="image-action-btn danger" onClick={handleDeleteTempVideo}>
+                                    <Trash2 size={13} /> Delete Temp
+                                </button>
+                            </div>
+                        </div>
+                        <video
+                            controls
+                            autoPlay
+                            src={activeTempVideo.fullStreamUrl}
+                            className="temp-video-element"
+                        />
+                    </div>
+                )}
+
+                {videoExtractNotice && (
+                    <div className="video-extract-notice">
+                        <AlertCircle size={15} />
+                        <div className="video-extract-notice-body">
+                            <strong>{videoExtractNotice.error}</strong>
+                            {videoExtractNotice.hint && <span>{videoExtractNotice.hint}</span>}
+                        </div>
+                        <a href={videoExtractNotice.sourceUrl} target="_blank" rel="noopener noreferrer" className="img-mini-btn">
+                            <ExternalLink size={12} /> Open Video
+                        </a>
+                    </div>
+                )}
+
+                {showImages && (
                     <div className="search-images-section">
                         <h4 className="section-subtitle"><Image size={15} /> Visual Assets ({cumulativeImages.length})</h4>
                         <div className="search-images-grid">
-                            {cumulativeImages.map((img, idx) => {
-                                const rawUrl = img.image || img.thumbnail;
-                                const isExternal = rawUrl && (rawUrl.startsWith('http://') || rawUrl.startsWith('https://'));
-                                const displayUrl = isExternal ? (() => {
-                                    const isDev = window.location.hostname === 'localhost' && window.location.port !== '4200';
-                                    const serverUrl = isDev ? 'http://localhost:4200' : '';
-                                    return `${serverUrl}/proxy?url=${encodeURIComponent(rawUrl)}`;
-                                })() : rawUrl;
-                                return (
-                                    <div key={idx} className="search-image-card" onClick={() => {
-                                        setGeneratedImgPath(displayUrl);
+                            {cumulativeImages.map((img, idx) => (
+                                <SafeSearchImageCard
+                                    key={`${img.image || img.url}-${idx}`}
+                                    img={img}
+                                    onInspect={(url) => {
+                                        setGeneratedImgPath(url);
                                         setShowZoomImage(true);
-                                    }}>
-                                        <img src={displayUrl} alt={img.title} />
-                                        <div className="image-tooltip">{img.title}</div>
-                                    </div>
-                                );
-                            })}
+                                    }}
+                                />
+                            ))}
                         </div>
                         <div className="category-pagination-row">
                             <button 
@@ -270,29 +533,40 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
                     </div>
                 )}
 
-                {cumulativeVideos.length > 0 && (
+                {showVideos && (
                     <div className="search-videos-section">
                         <h4 className="section-subtitle"><Play size={15} /> Video Assets ({cumulativeVideos.length})</h4>
                         <div className="search-videos-grid">
-                            {cumulativeVideos.map((vid, idx) => (
-                                <a key={idx} href={vid.url} target="_blank" rel="noopener noreferrer" className="search-video-card">
-                                    {vid.thumbnail ? (
-                                        <div className="video-thumbnail-wrapper">
-                                            <img src={vid.thumbnail} alt={vid.title} className="video-thumbnail" />
-                                            {vid.duration && <span className="video-duration">{vid.duration}</span>}
+                            {cumulativeVideos.map((vid, idx) => {
+                                const isExtracting = extractingVideoUrl === vid.url;
+                                return (
+                                    <div key={`${vid.url}-${idx}`} className="search-video-card">
+                                        <a href={vid.url} target="_blank" rel="noopener noreferrer" className="video-thumb-link">
+                                            <SafeVideoThumb thumbnail={vid.thumbnail} title={vid.title} duration={vid.duration} />
+                                        </a>
+                                        <div className="video-info">
+                                            <a href={vid.url} target="_blank" rel="noopener noreferrer" className="video-title" title={vid.title}>
+                                                {vid.title}
+                                            </a>
+                                            {vid.description && <div className="video-description" title={vid.description}>{vid.description}</div>}
+                                            <div className="video-card-actions">
+                                                <button
+                                                    type="button"
+                                                    className="video-action-btn primary"
+                                                    disabled={Boolean(extractingVideoUrl)}
+                                                    onClick={() => handleExtractVideo(vid)}
+                                                >
+                                                    {isExtracting ? <RefreshCw size={12} className="spin" /> : <Film size={12} />}
+                                                    <span>{isExtracting ? 'Extracting...' : 'Temp Preview'}</span>
+                                                </button>
+                                                <a href={vid.url} target="_blank" rel="noopener noreferrer" className="video-action-btn">
+                                                    <ExternalLink size={12} /> Open
+                                                </a>
+                                            </div>
                                         </div>
-                                    ) : (
-                                        <div className="video-thumbnail-placeholder">
-                                            <span>🎥 Video</span>
-                                            {vid.duration && <span className="video-duration">{vid.duration}</span>}
-                                        </div>
-                                    )}
-                                    <div className="video-info">
-                                        <div className="video-title" title={vid.title}>{vid.title}</div>
-                                        {vid.description && <div className="video-description" title={vid.description}>{vid.description}</div>}
                                     </div>
-                                </a>
-                            ))}
+                                );
+                            })}
                         </div>
                         <div className="category-pagination-row">
                             <button 
@@ -311,12 +585,12 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
                     </div>
                 )}
 
-                {cumulativeWeb.length > 0 ? (
+                {showWeb ? (
                     <div className="search-links-section">
                         <h4 className="section-subtitle"><Search size={15} /> Web Results ({cumulativeWeb.length})</h4>
                         <div className="search-links-list">
                             {cumulativeWeb.map((link, idx) => (
-                                <a key={idx} href={link.url} target="_blank" rel="noopener noreferrer" className="search-link-card">
+                                <a key={`${link.url}-${idx}`} href={link.url} target="_blank" rel="noopener noreferrer" className="search-link-card">
                                     <div className="link-index">{idx + 1}</div>
                                     <div className="link-content">
                                         <div className="link-title">{link.title}</div>
@@ -341,9 +615,9 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
                             </button>
                         </div>
                     </div>
-                ) : (
+                ) : mediaFilter === 'web' ? (
                     <div className="no-links-placeholder">No web results found.</div>
-                )}
+                ) : null}
             </div>
         );
     };
@@ -499,11 +773,20 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
                                                 setWebPage(1);
                                                 setImagesPage(1);
                                                 setVideosPage(1);
+                                                setMediaFilter('all');
+                                                setVideoExtractNotice(null);
+                                                if (activeTempVideo?.id) {
+                                                    cleanupTempMedia(false);
+                                                    setActiveTempVideo(null);
+                                                }
                                                 setExecutionTime(null);
                                                 setViewMode('visual');
                                             }}
                                         >
-                                            {p.name}
+                                            <div className="dropdown-item-name">{p.name}</div>
+                                            {p.description && (
+                                                <div className="dropdown-item-desc">{p.description.split('.')[0]}</div>
+                                            )}
                                         </div>
                                     ))
                                 )}
@@ -557,7 +840,7 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
                                         <option value="false">False</option>
                                         <option value="true">True</option>
                                     </select>
-                                ) : key === 'prompt' || key === 'args' || rules.description.includes('description') ? (
+                                ) : ['prompt', 'args', 'content', 'code', 'text'].includes(key) ? (
                                     <textarea
                                         className="form-input text-area"
                                         placeholder={rules.description}
@@ -600,11 +883,23 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
             <div className="tools-console-panel">
                 <div className="console-header">
                     <span className="console-title"><Terminal size={14} /> Console Output Log</span>
-                    <button className="console-clear-btn" onClick={() => { setToolResult(''); setGeneratedImgPath(null); setExecutionTime(null); }}>
+                    <button className="console-clear-btn" onClick={() => {
+                        setToolResult('');
+                        setGeneratedImgPath(null);
+                        setExecutionTime(null);
+                        setVideoExtractNotice(null);
+                        setCumulativeWeb([]);
+                        setCumulativeImages([]);
+                        setCumulativeVideos([]);
+                        if (activeTempVideo?.id) {
+                            cleanupTempMedia(false);
+                            setActiveTempVideo(null);
+                        }
+                    }}>
                         Clear Console
                     </button>
                 </div>
-                <div className="console-body" style={{ overflowY: 'auto', maxHeight: '550px' }}>
+                <div className="console-body">
                     {toolResult && (
                         <div className="console-result-options-bar">
                             <div className="view-modes-group">
@@ -632,10 +927,12 @@ function PluginWorkbenchTab({ connected, wsRef, profile, setGeneratedImgPath, ge
                                 {executionTime !== null && (
                                     <div className="execution-perf-meta">
                                         <div className="perf-stat-item">
-                                            ⏱️ <span className="perf-stat-val">{executionTime}ms</span>
+                                            <Clock size={12} />
+                                            <span className="perf-stat-val">{executionTime}ms</span>
                                         </div>
                                         <div className="perf-stat-item">
-                                            💾 <span className="perf-stat-val">{(toolResult.length / 1024).toFixed(2)} KB</span>
+                                            <HardDrive size={12} />
+                                            <span className="perf-stat-val">{(toolResult.length / 1024).toFixed(2)} KB</span>
                                         </div>
                                     </div>
                                 )}

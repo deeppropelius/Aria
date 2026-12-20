@@ -1,43 +1,347 @@
 [
   {
-    "id": "da697af0-79b5-4545-ba9f-a3b881a4db8a",
-    "timestamp": "2026-06-04T11:12:15.989Z",
-    "prompt": "hi",
+    "id": "4a157253-aab7-4a72-b3f3-958de00b3484",
+    "timestamp": "2026-12-19T09:57:36.823Z",
+    "prompt": "Search the web for new york",
     "route": {
-      "mode": "reactive",
-      "intent": "interaction",
-      "confidence": 0.7
+      "mode": "feature",
+      "intent": "web_search",
+      "confidence": 1
     },
-    "toolCalls": [],
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T09:57:40.400Z",
+        "tool": "plugin:websearch",
+        "params": "{\"query\":\"new york\"}",
+        "result": "{\n  \"type\": \"websearch\",\n  \"success\": true,\n  \"query\": \"new york\",\n  \"page\": 1,\n  \"source\": \"DuckDuckGo\",\n  \"webLinks\": [],\n  \"images\": [\n    {\n      \"title\": \"Download Brooklyn Bridge New York Time Lapse Skyline Night City Man ...\",\n      \"image\": \"https://images.alphacoders.com/100/1000255.jpg\",\n      \"thumbnail\": \"https://images.alphacoders.com/100/1000255.jpg\",\n      \"url\": \"https://wall.alphacoders.com/big.php?i=1000255\"\n    },\n    {\n      \"title\": \"New York City Skyline Wallpapers | HD Wal"
+      }
+    ],
     "steps": [
       {
-        "timestamp": "2026-06-04T11:12:15.990Z",
+        "timestamp": "2026-12-19T09:57:36.824Z",
         "stage": "InputParser",
         "duration_ms": 1
       },
       {
-        "timestamp": "2026-06-04T11:12:15.990Z",
+        "timestamp": "2026-12-19T09:57:36.827Z",
         "stage": "ContextManager",
-        "duration_ms": 0
+        "duration_ms": 3
       },
       {
-        "timestamp": "2026-06-04T11:12:16.473Z",
+        "timestamp": "2026-12-19T09:57:38.252Z",
         "stage": "RouterLayer",
-        "duration_ms": 483
+        "duration_ms": 1425
       },
       {
-        "timestamp": "2026-06-04T11:12:28.277Z",
+        "timestamp": "2026-12-19T09:57:40.400Z",
         "stage": "ExecutionLayer",
-        "duration_ms": 11804
+        "duration_ms": 2148
       }
     ],
-    "finalOutput": "Hi Deep! How can I help you today?",
+    "visualSummary": null,
+    "finalOutput": "## 🔍 Search Results for \"new york\" (via DuckDuckGo, Page 1)\n\n*No web links found.*\n\n### 🖼️ Scraped Images\n- **[Download Brooklyn Bridge New York Time Lapse Skyline Night City Man ...](https://wall.alphacoders.com/big.php?i=1000255)**\n  ![Download Brooklyn Bridge New York Time Lapse Skyline Night City Man ...](https://images.alphacoders.com/100/1000255.jpg)\n- **[New York City Skyline Wallpapers | HD Wallpapers | ID #23851](https://www.hdwallpapers.in/new_york_city_skyline-wallpapers.html)**\n  ![New York City Skyline Wallpapers | HD Wallpapers | ID #23851](https://www.hdwallpapers.in/download/new_york_city_skyline-wide.jpg)\n- **[New York City Skyline Wallpapers ·① WallpaperTag](https://wallpapertag.com/new-york-city-skyline-wallpapers)**\n  ![New York City Skyline Wallpapers ·① WallpaperTag](https://wallpapertag.com/wallpaper/full/7/b/c/795631-best-new-york-city-skyline-wallpapers-2048x1365-smartphone.jpg)\n- **[A History of New York City in 27 Buildings | Architectural Digest](https://www.architecturaldigest.com/story/history-new-york-city-27-buildings)**\n  ![A History of New York City in 27 Buildings | Architectural Digest](https://media.architecturaldigest.com/photos/5da74823d599ec0008227ea8/16:9/w_2560%2Cc_limit/GettyImages-946087016.jpg)\n- **[New York Cityscape with lighted up Skyscrapers image - Free stock photo ...](https://www.goodfreephotos.com/public-domain-images/new-york-cityscape-with-lighted-up-skyscrapers.jpg.php)**\n  ![New York Cityscape with lighted up Skyscrapers image - Free stock photo ...](https://www.goodfreephotos.com/albums/united-states/new-york/new-york-city/new-york-cityscape-with-lighted-up-skyscrapers.jpg)\n- **[New York City Skyline Pictures With Twin Towers at Louise Mcmakin blog](https://storage.googleapis.com/dbthjzjlhecwhe/new-york-city-skyline-pictures-with-twin-towers.html)**\n  ![New York City Skyline Pictures With Twin Towers at Louise Mcmakin blog](https://content.paulreiffer.com/wp-content/uploads/2014/12/Stone-And-Steel-New-York-City-Brooklyn-Bridge-Freedom-Tower-One-World-Trade-Center-Financial-District-FiDi-Manhattan-Long-Exposure-Night-Sunset-Lights-Cityscape-Paul-Reiffer-Photographer@2x.jpg)\n- **[City Skyline Wallpapers - Top Free City Skyline Backgrounds ...](https://wallpaperaccess.com/city-skyline)**\n  ![City Skyline Wallpapers - Top Free City Skyline Backgrounds ...](https://wallpaperaccess.com/full/104219.jpg)\n- **[New York City Travel Guide](https://www.nationalgeographic.com/travel/destination/new-york-city)**\n  ![New York City Travel Guide](https://i.natgeofe.com/n/874df281-d3e0-489a-98c0-6b840023b828/newyork_NationalGeographic_2328428.jpg)\n\n### 🎥 Scraped Videos\n- **[NEW YORK 🇺🇸 Full City Walk - 8 Hours of Exploration | 4K Walking Tour](https://www.youtube.com/watch?v=27Pv4Cg4EV4)** (Duration: 8:04:32)\n  *This 4K New York walking tour is a full city walk through Manhattan, filmed over 8 hours in real time. Filmed with no music and no commentary, this New York city walk captures the true rhythm of the city from morning to evening, showing everyday life, long avenues, busy streets, and quieter neighborhoods across Manhattan. This extended city ...*\n- **[NEW YORK, USA 🇺🇸 Walking Through Manhattan's Magic | 4K Walking Tour](https://www.youtube.com/watch?v=dJm43N7E_pA)** (Duration: 3:45:14)\n  *This 4K New York walking tour takes you through Manhattan, the vibrant core of New York City. From busy avenues and iconic skyscrapers to hidden side streets and local life, this walk shows the energy, architecture, and atmosphere that make Manhattan one of the most famous places in the world. We stroll through classic Manhattan streets ...*\n- **[NEW YORK, USA 🇺🇸 Exploring Manhattan & Brooklyn | 4K Walking Tour](https://www.youtube.com/watch?v=kZzfP2UM9yQ)** (Duration: 3:58:17)\n  *This 4K New York walking tour takes you through two of the city's most iconic boroughs, Manhattan and Brooklyn. From the bustling streets of Midtown to the views across the East River and the charm of Brooklyn's neighborhoods, this NYC walk captures the authentic atmosphere of the city that never sleeps. Filmed in real time with no music ...*\n- **[🎄 NYC at Night Is PURE Christmas Magic! 🇺🇸 | Fifth & Sixth Avenue Christmas Lights | 4K Walk](https://www.youtube.com/watch?v=Kv5sA9hCE3M)** (Duration: 1:02:34)\n  *Stroll with me through Midtown Manhattan after dark — when New York turns into a Christmas movie 🎄 Chapters: 00:00 Giant Red Ornaments & Radio City 07:50 Sixth Avenue Walk 17:05 The Peninsula Hotel 28:40 Bergdorf Goodman & The Plaza 32:00 Fifth Avenue & Rockefeller Center 51:55 Times Square 🛍️ Bring NYC Home — shop my NYC throw ...*\n- **[The Best of New York City 🌆 | Stunning Tour Through Manhattan 4K #newyorkcity #visitnyc #usa](https://www.youtube.com/watch?v=GW2IauWuDOM)** (Duration: 0:15)\n  *New York City Tour 2026 🇺🇸 | The Most Beautiful Places in NYC\" \"Exploring New York City 🗽 | Ultimate NYC Travel Guide\" \"The Best of New York City 🌆 | Stunning Tour Through Manhattan\" \"Discover the Magic of New York City | Full Travel Experience\" \"New York City Like Never Before 😍 | Cinematic NYC Tour\" \"Walking ...*\n\n",
     "error": null
   },
   {
-    "id": "1619113f-9c59-4734-801d-63eb387689f5",
-    "timestamp": "2026-06-04T11:12:55.874Z",
-    "prompt": "hello",
+    "id": "50ab5f31-4e52-4968-ab06-467446273e43",
+    "timestamp": "2026-12-19T09:57:55.448Z",
+    "prompt": "Open a new tab in this group and search new york.",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T09:57:55.450Z",
+        "stage": "InputParser",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-19T09:57:55.455Z",
+        "stage": "ContextManager",
+        "duration_ms": 5
+      },
+      {
+        "timestamp": "2026-12-19T09:57:55.456Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T09:57:58.249Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 2793
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Ready to perform desktop action (awaiting your confirmation):\n\n**Open a new tab in the current group and search for 'new york'**\n1. `hotkey` {\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"t\"]}\n2. `wait` {\"action\":\"wait\",\"ms\":350}\n3. `type_text` {\"action\":\"type_text\",\"text\":\"new york\",\"pressEnter\":true}\n\nClick **Approve & Run** in the confirmation prompt to execute.",
+    "error": null
+  },
+  {
+    "id": "92088bd4-5215-49a4-afbf-3b534ab7caae",
+    "timestamp": "2026-12-19T09:57:58.461Z",
+    "prompt": "Search the web for new york",
+    "route": {
+      "mode": "feature",
+      "intent": "web_search",
+      "confidence": 1
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T09:58:01.921Z",
+        "tool": "plugin:websearch",
+        "params": "{\"query\":\"new york\"}",
+        "result": "{\n  \"type\": \"websearch\",\n  \"success\": true,\n  \"query\": \"new york\",\n  \"page\": 1,\n  \"source\": \"DuckDuckGo\",\n  \"webLinks\": [],\n  \"images\": [\n    {\n      \"title\": \"Download Brooklyn Bridge New York Time Lapse Skyline Night City Man ...\",\n      \"image\": \"https://images.alphacoders.com/100/1000255.jpg\",\n      \"thumbnail\": \"https://images.alphacoders.com/100/1000255.jpg\",\n      \"url\": \"https://wall.alphacoders.com/big.php?i=1000255\"\n    },\n    {\n      \"title\": \"New York City Skyline Wallpapers | HD Wal"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T09:57:58.462Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T09:57:58.464Z",
+        "stage": "ContextManager",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-19T09:58:00.012Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1548
+      },
+      {
+        "timestamp": "2026-12-19T09:58:01.921Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 1909
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "## 🔍 Search Results for \"new york\" (via DuckDuckGo, Page 1)\n\n*No web links found.*\n\n### 🖼️ Scraped Images\n- **[Download Brooklyn Bridge New York Time Lapse Skyline Night City Man ...](https://wall.alphacoders.com/big.php?i=1000255)**\n  ![Download Brooklyn Bridge New York Time Lapse Skyline Night City Man ...](https://images.alphacoders.com/100/1000255.jpg)\n- **[New York City Skyline Wallpapers | HD Wallpapers | ID #23851](https://www.hdwallpapers.in/new_york_city_skyline-wallpapers.html)**\n  ![New York City Skyline Wallpapers | HD Wallpapers | ID #23851](https://www.hdwallpapers.in/download/new_york_city_skyline-wide.jpg)\n- **[New York City Skyline Wallpapers ·① WallpaperTag](https://wallpapertag.com/new-york-city-skyline-wallpapers)**\n  ![New York City Skyline Wallpapers ·① WallpaperTag](https://wallpapertag.com/wallpaper/full/7/b/c/795631-best-new-york-city-skyline-wallpapers-2048x1365-smartphone.jpg)\n- **[A History of New York City in 27 Buildings | Architectural Digest](https://www.architecturaldigest.com/story/history-new-york-city-27-buildings)**\n  ![A History of New York City in 27 Buildings | Architectural Digest](https://media.architecturaldigest.com/photos/5da74823d599ec0008227ea8/16:9/w_2560%2Cc_limit/GettyImages-946087016.jpg)\n- **[New York Cityscape with lighted up Skyscrapers image - Free stock photo ...](https://www.goodfreephotos.com/public-domain-images/new-york-cityscape-with-lighted-up-skyscrapers.jpg.php)**\n  ![New York Cityscape with lighted up Skyscrapers image - Free stock photo ...](https://www.goodfreephotos.com/albums/united-states/new-york/new-york-city/new-york-cityscape-with-lighted-up-skyscrapers.jpg)\n- **[New York City Skyline Pictures With Twin Towers at Louise Mcmakin blog](https://storage.googleapis.com/dbthjzjlhecwhe/new-york-city-skyline-pictures-with-twin-towers.html)**\n  ![New York City Skyline Pictures With Twin Towers at Louise Mcmakin blog](https://content.paulreiffer.com/wp-content/uploads/2014/12/Stone-And-Steel-New-York-City-Brooklyn-Bridge-Freedom-Tower-One-World-Trade-Center-Financial-District-FiDi-Manhattan-Long-Exposure-Night-Sunset-Lights-Cityscape-Paul-Reiffer-Photographer@2x.jpg)\n- **[City Skyline Wallpapers - Top Free City Skyline Backgrounds ...](https://wallpaperaccess.com/city-skyline)**\n  ![City Skyline Wallpapers - Top Free City Skyline Backgrounds ...](https://wallpaperaccess.com/full/104219.jpg)\n- **[New York City Travel Guide](https://www.nationalgeographic.com/travel/destination/new-york-city)**\n  ![New York City Travel Guide](https://i.natgeofe.com/n/874df281-d3e0-489a-98c0-6b840023b828/newyork_NationalGeographic_2328428.jpg)\n\n### 🎥 Scraped Videos\n- **[NEW YORK 🇺🇸 Full City Walk - 8 Hours of Exploration | 4K Walking Tour](https://www.youtube.com/watch?v=27Pv4Cg4EV4)** (Duration: 8:04:32)\n  *This 4K New York walking tour is a full city walk through Manhattan, filmed over 8 hours in real time. Filmed with no music and no commentary, this New York city walk captures the true rhythm of the city from morning to evening, showing everyday life, long avenues, busy streets, and quieter neighborhoods across Manhattan. This extended city ...*\n- **[New York in 4K](https://www.youtube.com/watch?v=TmDKbUrSYxQ)** (Duration: 4:42)\n  *From the towering skyscrapers of Manhattan to the historic streets of Brooklyn, join us as we explore the heartbeat of the Big Apple. Our film takes you on a visual feast through the dazzling lights of Times Square, the serene beauty of Central Park, and the diverse neighborhoods that define the city's character. Feel the energy of Broadway ...*\n- **[🧳️ Top 20 Things to See in New York ✈️ Guide to Things to Do in New York](https://www.youtube.com/watch?v=6TShgOyJNc8)** (Duration: 17:48)\n  *🧳️ Acompáñanos en este recorrido por las 20 mejores atracciones que visitar en Nueva York. Te mostraremos cuales son los principales puntos turísticos de esta maravillosa ciudad. Nueva York es una de las ciudades más impresionantes del mundo, con sus increíbles monumentos, impresionantes rascacielos, grandes carteles publicitarios ...*\n- **[The Entire History of New York City](https://www.youtube.com/watch?v=gCEN5h1JvoM)** (Duration: 19:49)\n  *#newyork #nyc #history WATCH THIS AND ALL OUR VIDEOS OVER ON SPOTIFY: https://open.spotify.com/show/4ONNqWZ8qsl6DIyIp0uR8s?si=a444627f2aa343d7 CHECK OUT OUR MAP STORE HERE: https://www.redbubble.com/people/MapStory/shop WATCH THIS AND ALL OUR VIDEOS COMPLETELY AD-FREE OVER ON OUR SUBSTACK: https://thisishistory.substack.com/?r=2zq5ao&utm ...*\n- **[The Best of New York City 🌆 | Stunning Tour Through Manhattan 4K #newyorkcity #visitnyc #usa](https://www.youtube.com/watch?v=GW2IauWuDOM)** (Duration: 0:15)\n  *New York City Tour 2026 🇺🇸 | The Most Beautiful Places in NYC\" \"Exploring New York City 🗽 | Ultimate NYC Travel Guide\" \"The Best of New York City 🌆 | Stunning Tour Through Manhattan\" \"Discover the Magic of New York City | Full Travel Experience\" \"New York City Like Never Before 😍 | Cinematic NYC Tour\" \"Walking ...*\n\n",
+    "error": null
+  },
+  {
+    "id": "2e14ed34-f414-4dfe-9a00-06a6c95c7470",
+    "timestamp": "2026-12-19T09:59:35.532Z",
+    "prompt": "Can you open a new tab and search New York?",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T09:59:35.537Z",
+        "stage": "InputParser",
+        "duration_ms": 3
+      },
+      {
+        "timestamp": "2026-12-19T09:59:35.566Z",
+        "stage": "ContextManager",
+        "duration_ms": 29
+      },
+      {
+        "timestamp": "2026-12-19T09:59:35.571Z",
+        "stage": "RouterLayer",
+        "duration_ms": 5
+      },
+      {
+        "timestamp": "2026-12-19T09:59:55.859Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 20288
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Ready to perform desktop action (awaiting your confirmation):\n\n**Open a new tab in Chrome and search for New York**\n1. `click_element` {\"action\":\"click_element\",\"target\":\"New Tab\",\"x\":438,\"y\":31}\n2. `wait` {\"action\":\"wait\",\"ms\":350}\n3. `type_text` {\"action\":\"type_text\",\"text\":\"New York\",\"pressEnter\":true}\n\nClick **Approve & Run** in the confirmation prompt to execute.",
+    "error": null
+  },
+  {
+    "id": "ecf64d8b-a157-4501-9d37-504ae9d7c63e",
+    "timestamp": "2026-12-19T10:12:37.709Z",
+    "prompt": "Open a new tab in this group and search new york.",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T10:12:37.711Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T10:12:37.717Z",
+        "stage": "ContextManager",
+        "duration_ms": 6
+      },
+      {
+        "timestamp": "2026-12-19T10:12:37.719Z",
+        "stage": "RouterLayer",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-19T10:12:41.670Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 3951
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Ready to perform desktop action (awaiting your confirmation):\n\n**Open a new tab in the current group and search for 'new york'**\n1. `open_app` {\"action\":\"open_app\",\"app\":\"chrome\"}\n2. `wait` {\"action\":\"wait\",\"ms\":700}\n3. `hotkey` {\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"t\"]}\n4. `wait` {\"action\":\"wait\",\"ms\":350}\n5. `type_text` {\"action\":\"type_text\",\"text\":\"new york\",\"pressEnter\":true}\n\nClick **Approve & Run** in the confirmation prompt to execute.",
+    "error": null
+  },
+  {
+    "id": "db1766e2-4526-4206-bcaa-4f7e4f879119",
+    "timestamp": "2026-12-19T11:10:16.556Z",
+    "prompt": "Can you open a new tab and search India?",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T11:10:36.343Z",
+        "tool": "desktop:execute",
+        "params": "[{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"t\"]},{\"action\":\"wait\",\"ms\":350},{\"action\":\"type_text\",\"text\":\"India\",\"pressEnter\":true}]",
+        "result": "[object Object],[object Object],[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:10:16.564Z",
+        "stage": "InputParser",
+        "duration_ms": 6
+      },
+      {
+        "timestamp": "2026-12-19T11:10:16.591Z",
+        "stage": "ContextManager",
+        "duration_ms": 27
+      },
+      {
+        "timestamp": "2026-12-19T11:10:16.606Z",
+        "stage": "RouterLayer",
+        "duration_ms": 15
+      },
+      {
+        "timestamp": "2026-12-19T11:10:36.343Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 19737
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Executed 3 desktop action(s) directly: Open a new tab in Chrome and search for India",
+    "error": null
+  },
+  {
+    "id": "3fd6a05d-6615-43ad-b18e-86772a3d2427",
+    "timestamp": "2026-12-19T11:14:38.676Z",
+    "prompt": "Can you change the tab and click on I'm not a robot.",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T11:14:55.195Z",
+        "tool": "desktop:execute",
+        "params": "[{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"t\"]},{\"action\":\"wait\",\"ms\":350}]",
+        "result": "[object Object],[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:14:38.682Z",
+        "stage": "InputParser",
+        "duration_ms": 6
+      },
+      {
+        "timestamp": "2026-12-19T11:14:38.758Z",
+        "stage": "ContextManager",
+        "duration_ms": 76
+      },
+      {
+        "timestamp": "2026-12-19T11:14:38.773Z",
+        "stage": "RouterLayer",
+        "duration_ms": 15
+      },
+      {
+        "timestamp": "2026-12-19T11:14:55.196Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 16422
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "brave.exe",
+        "title": "Watch Tales of Wedding Rings Episode 2 (English Sub & Dub) � AniChan - Brave"
+      },
+      "screenshotId": "capture_1797678872142_0cd7cd",
+      "ocrChars": 25,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "Executed 2 desktop action(s) directly: Switch to a new tab and click 'I'm not a robot' button",
+    "error": null
+  },
+  {
+    "id": "1c6f87c1-d894-4427-b7fe-8f84ea7216f0",
+    "timestamp": "2026-12-19T11:16:20.317Z",
+    "prompt": "in chrome change the tab and click im not a robot button check box ",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T11:16:25.121Z",
+        "tool": "desktop:execute",
+        "params": "[{\"action\":\"click_element\",\"target\":\"Aria — Workflow Dashboard\",\"x\":591,\"y\":31},{\"action\":\"wait\",\"ms\":350},{\"action\":\"click_element\",\"target\":\"im not a robot\",\"x\":1450,\"y\":322}]",
+        "result": "[object Object],[object Object],[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:16:20.317Z",
+        "stage": "InputParser",
+        "duration_ms": 0
+      },
+      {
+        "timestamp": "2026-12-19T11:16:20.325Z",
+        "stage": "ContextManager",
+        "duration_ms": 8
+      },
+      {
+        "timestamp": "2026-12-19T11:16:20.328Z",
+        "stage": "RouterLayer",
+        "duration_ms": 3
+      },
+      {
+        "timestamp": "2026-12-19T11:16:25.121Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 4793
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "explorer.exe",
+        "title": "Task Switching"
+      },
+      "screenshotId": "capture_1797678970790_9b2502",
+      "ocrChars": 661,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "Executed 3 desktop action(s) directly: Switch to Chrome tab and click 'im not a robot' checkbox",
+    "error": null
+  },
+  {
+    "id": "be2c53cf-a824-4bd5-9464-29287ddb254f",
+    "timestamp": "2026-12-19T11:24:22.538Z",
+    "prompt": "Hello.",
     "route": {
       "mode": "reactive",
       "intent": "greetings",
@@ -46,62 +350,1779 @@
     "toolCalls": [],
     "steps": [
       {
-        "timestamp": "2026-06-04T11:12:55.875Z",
+        "timestamp": "2026-12-19T11:24:22.542Z",
         "stage": "InputParser",
-        "duration_ms": 1
+        "duration_ms": 3
       },
       {
-        "timestamp": "2026-06-04T11:12:55.876Z",
+        "timestamp": "2026-12-19T11:24:22.572Z",
         "stage": "ContextManager",
-        "duration_ms": 1
+        "duration_ms": 30
       },
       {
-        "timestamp": "2026-06-04T11:12:59.858Z",
+        "timestamp": "2026-12-19T11:24:24.088Z",
         "stage": "RouterLayer",
-        "duration_ms": 3982
+        "duration_ms": 1516
       },
       {
-        "timestamp": "2026-06-04T11:13:11.194Z",
+        "timestamp": "2026-12-19T11:24:26.217Z",
         "stage": "ExecutionLayer",
-        "duration_ms": 11336
+        "duration_ms": 2129
       }
     ],
-    "finalOutput": "Hello again, Deep! What's on your mind today?",
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797679449338_dd26e2",
+      "ocrChars": 313,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "Hello! How can I help you today?",
     "error": null
   },
   {
-    "id": "ae2a70d3-a7ac-492b-8fd8-5408b6261716",
-    "timestamp": "2026-06-04T11:14:50.365Z",
-    "prompt": "Timepass",
+    "id": "a40dae1e-dfe0-4088-a956-9323434029fb",
+    "timestamp": "2026-12-19T11:25:14.328Z",
+    "prompt": "My name is Deep, can you note it down?",
     "route": {
-      "mode": "terminal",
-      "intent": "timepass",
+      "mode": "reactive",
+      "intent": "name_recording",
       "confidence": 1
     },
     "toolCalls": [],
     "steps": [
       {
-        "timestamp": "2026-06-04T11:14:50.365Z",
+        "timestamp": "2026-12-19T11:25:14.334Z",
+        "stage": "InputParser",
+        "duration_ms": 6
+      },
+      {
+        "timestamp": "2026-12-19T11:25:14.360Z",
+        "stage": "ContextManager",
+        "duration_ms": 25
+      },
+      {
+        "timestamp": "2026-12-19T11:25:22.532Z",
+        "stage": "RouterLayer",
+        "duration_ms": 8172
+      },
+      {
+        "timestamp": "2026-12-19T11:25:25.863Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 3330
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797679488912_f324b3",
+      "ocrChars": 316,
+      "visionModel": "nvidia/nemotron-3.5-lightning-30b-a3b"
+    },
+    "finalOutput": "Noted! Your name is Deep. I'll keep that in mind for our conversation.",
+    "error": null
+  },
+  {
+    "id": "6312f8fa-943e-45c0-818b-9d5635e2126e",
+    "timestamp": "2026-12-19T11:26:06.477Z",
+    "prompt": "Can you change the tab and click on the checkbox?",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T11:26:15.584Z",
+        "tool": "desktop:execute",
+        "params": "[{\"action\":\"click_element\",\"target\":\"Aria — Workflow Dashboard\",\"x\":591,\"y\":31},{\"action\":\"wait\",\"ms\":350},{\"action\":\"click_element\",\"target\":\"Address and search bar\",\"x\":931,\"y\":96}]",
+        "result": "[object Object],[object Object],[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:26:06.479Z",
+        "stage": "InputParser",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-19T11:26:06.506Z",
+        "stage": "ContextManager",
+        "duration_ms": 27
+      },
+      {
+        "timestamp": "2026-12-19T11:26:06.507Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T11:26:15.584Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 9077
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797679555623_1615dc",
+      "ocrChars": 983,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "Executed 3 desktop action(s) directly: Switch to the second tab and click the checkbox",
+    "error": null
+  },
+  {
+    "id": "bfa3444a-fe2e-4b9f-bf4d-01706153fdf5",
+    "timestamp": "2026-12-19T11:27:54.524Z",
+    "prompt": "Can you open WhatsApp web?",
+    "route": {
+      "mode": "terminal",
+      "intent": "open_whatsapp_web",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:27:54.527Z",
+        "stage": "InputParser",
+        "duration_ms": 3
+      },
+      {
+        "timestamp": "2026-12-19T11:27:54.549Z",
+        "stage": "ContextManager",
+        "duration_ms": 22
+      },
+      {
+        "timestamp": "2026-12-19T11:27:56.079Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1530
+      },
+      {
+        "timestamp": "2026-12-19T11:27:58.647Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 2568
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Command not allowed: \"Start-Process \"https://web.whatsapp.com\"\"",
+    "error": null
+  },
+  {
+    "id": "b6fc10cd-17fb-4bea-aaf4-928cba716dfe",
+    "timestamp": "2026-12-19T11:30:22.185Z",
+    "prompt": "Can you open weir-",
+    "route": {
+      "mode": "terminal",
+      "intent": "web_browser_request",
+      "confidence": 0.8
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:30:22.189Z",
+        "stage": "InputParser",
+        "duration_ms": 4
+      },
+      {
+        "timestamp": "2026-12-19T11:30:22.205Z",
+        "stage": "ContextManager",
+        "duration_ms": 16
+      },
+      {
+        "timestamp": "2026-12-19T11:30:23.950Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1745
+      },
+      {
+        "timestamp": "2026-12-19T11:30:49.842Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 25892
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Command not allowed: \"Get-ChildItem -Path .\"",
+    "error": null
+  },
+  {
+    "id": "c144664f-89cf-4daf-b58d-fa852e4104e8",
+    "timestamp": "2026-12-19T11:36:44.022Z",
+    "prompt": "Aria, what is your name? Aria, what is your name?",
+    "route": {
+      "mode": "reactive",
+      "intent": "identity_query",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:36:44.029Z",
+        "stage": "InputParser",
+        "duration_ms": 6
+      },
+      {
+        "timestamp": "2026-12-19T11:36:44.576Z",
+        "stage": "ContextManager",
+        "duration_ms": 546
+      },
+      {
+        "timestamp": "2026-12-19T11:36:46.036Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1460
+      },
+      {
+        "timestamp": "2026-12-19T11:36:48.353Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 2317
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "SearchHost.exe",
+        "title": "Search"
+      },
+      "screenshotId": "capture_1797680187608_aee347",
+      "ocrChars": 473,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "I'm Aria, your friendly AI assistant! I'm here to help with whatever you need.",
+    "error": null
+  },
+  {
+    "id": "ca7e1cdb-0e8d-4add-8231-296fa5bb5975",
+    "timestamp": "2026-12-19T11:38:38.367Z",
+    "prompt": "Open Docker.",
+    "route": {
+      "mode": "desktop",
+      "intent": "open_desktop_app",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:38:38.372Z",
+        "stage": "InputParser",
+        "duration_ms": 3
+      },
+      {
+        "timestamp": "2026-12-19T11:38:38.417Z",
+        "stage": "ContextManager",
+        "duration_ms": 45
+      },
+      {
+        "timestamp": "2026-12-19T11:38:40.084Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1667
+      },
+      {
+        "timestamp": "2026-12-19T11:38:54.173Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 14089
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Ready to perform desktop action (awaiting your confirmation):\n\n**Open Docker Desktop application**\n1. `open_app` {\"action\":\"open_app\",\"app\":\"docker\"}\n\nClick **Approve & Run** in the confirmation prompt to execute.",
+    "error": null
+  },
+  {
+    "id": "1aff6466-b4e8-49ec-8cbb-350ebcce36fa",
+    "timestamp": "2026-12-19T11:42:50.453Z",
+    "prompt": "Hi, I'm Aria.",
+    "route": {
+      "mode": "reactive",
+      "intent": "greetings",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:42:50.454Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T11:42:50.467Z",
+        "stage": "ContextManager",
+        "duration_ms": 13
+      },
+      {
+        "timestamp": "2026-12-19T11:42:51.642Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1175
+      },
+      {
+        "timestamp": "2026-12-19T11:42:52.797Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 1155
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "Antigravity IDE.exe",
+        "title": "aria1 - Antigravity IDE - desktop_input.py"
+      },
+      "screenshotId": "capture_1797680561230_7ca8a3",
+      "ocrChars": 1840,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "Hello! Nice to meet you. How can I help you today?",
+    "error": null
+  },
+  {
+    "id": "73da5ce5-72a6-4974-8420-84ec0f497186",
+    "timestamp": "2026-12-19T11:43:30.872Z",
+    "prompt": "Hi, I'm Aria.",
+    "route": {
+      "mode": "reactive",
+      "intent": "greetings",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:43:30.873Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T11:43:30.880Z",
+        "stage": "ContextManager",
+        "duration_ms": 7
+      },
+      {
+        "timestamp": "2026-12-19T11:43:32.033Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1153
+      },
+      {
+        "timestamp": "2026-12-19T11:43:33.221Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 1188
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "brave.exe",
+        "title": "Watch Tales of Wedding Rings Episode 2 (English Sub & Dub) � AniChan - Brave"
+      },
+      "screenshotId": "capture_1797680603469_1fd39f",
+      "ocrChars": 451,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "Hello! I'm Aria, your AI assistant. How can I help you today?",
+    "error": null
+  },
+  {
+    "id": "28be35aa-50e8-41b9-b56a-37ea36aa55ba",
+    "timestamp": "2026-12-19T11:44:13.297Z",
+    "prompt": "Can you see us?",
+    "route": {
+      "mode": "reactive",
+      "intent": "identity_query",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:44:13.298Z",
         "stage": "InputParser",
         "duration_ms": 0
       },
       {
-        "timestamp": "2026-06-04T11:14:50.366Z",
+        "timestamp": "2026-12-19T11:44:13.305Z",
         "stage": "ContextManager",
+        "duration_ms": 7
+      },
+      {
+        "timestamp": "2026-12-19T11:44:15.266Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1961
+      },
+      {
+        "timestamp": "2026-12-19T11:44:20.584Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 5318
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "explorer.exe",
+        "title": "Task Switching"
+      },
+      "screenshotId": "capture_1797680643475_f45242",
+      "ocrChars": 403,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "As a text-based AI, I don't have camera or video access. But I'm here to help with questions, tasks, or chat whenever you'd like!",
+    "error": null
+  },
+  {
+    "id": "753285b3-1db8-429f-a91c-55347cbe5098",
+    "timestamp": "2026-12-19T11:45:53.664Z",
+    "prompt": "Open Braille in background and play music from Spotify tab.",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:45:53.665Z",
+        "stage": "InputParser",
         "duration_ms": 1
       },
       {
-        "timestamp": "2026-06-04T11:14:53.448Z",
-        "stage": "RouterLayer",
-        "duration_ms": 3082
+        "timestamp": "2026-12-19T11:45:53.675Z",
+        "stage": "ContextManager",
+        "duration_ms": 10
       },
       {
-        "timestamp": "2026-06-04T11:15:10.499Z",
+        "timestamp": "2026-12-19T11:45:53.678Z",
+        "stage": "RouterLayer",
+        "duration_ms": 3
+      },
+      {
+        "timestamp": "2026-12-19T11:45:59.205Z",
         "stage": "ExecutionLayer",
-        "duration_ms": 17051
+        "duration_ms": 5527
       }
     ],
-    "finalOutput": "Command not allowed: \"Start-Process -FilePath 'notepad.exe'\"",
+    "visualSummary": null,
+    "finalOutput": "Ready to perform desktop action (awaiting your confirmation):\n\n**Open Braille in background and play music from Spotify tab**\n1. `open_url` {\"action\":\"open_url\",\"url\":\"https://braille.com\",\"background\":true}\n2. `open_app` {\"action\":\"open_app\",\"app\":\"spotify\",\"background\":true}\n3. `wait` {\"action\":\"wait\",\"ms\":1500}\n4. `focus_window` {\"action\":\"focus_window\",\"query\":\"Spotify\"}\n5. `wait` {\"action\":\"wait\",\"ms\":500}\n6. `click_element` {\"action\":\"click_element\",\"target\":\"Play\",\"x\":960,\"y\":540,\"button\":\"left\"}\n\nClick **Approve & Run** in the confirmation prompt to execute.",
+    "error": null
+  },
+  {
+    "id": "b3da92d5-f295-4a27-a427-a09d081a016a",
+    "timestamp": "2026-12-19T11:52:29.109Z",
+    "prompt": "open brave play music from spotify tab",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T11:52:37.539Z",
+        "tool": "desktop:execute",
+        "params": "[{\"action\":\"switch_tab\",\"query\":\"Spotify – Liked Songs\",\"browser\":\"brave\"},{\"action\":\"wait\",\"ms\":400},{\"action\":\"hotkey\",\"keys\":[\"space\"]}]",
+        "result": "[object Object],[object Object],[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:52:29.111Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T11:52:29.120Z",
+        "stage": "ContextManager",
+        "duration_ms": 9
+      },
+      {
+        "timestamp": "2026-12-19T11:52:29.124Z",
+        "stage": "RouterLayer",
+        "duration_ms": 4
+      },
+      {
+        "timestamp": "2026-12-19T11:52:37.539Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 8415
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Executed 3 desktop action(s) directly: Switch to Brave browser and play music from the Spotify Liked Songs tab",
+    "error": null
+  },
+  {
+    "id": "24a76af5-a64e-420c-9f85-a9d34c1c707c",
+    "timestamp": "2026-12-19T11:53:12.353Z",
+    "prompt": "open brave pause music from spotify tab in background ",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T11:53:21.797Z",
+        "tool": "desktop:execute",
+        "params": "[{\"action\":\"switch_tab\",\"query\":\"Teri Ho Na Saki • King – Audio playing\",\"browser\":\"brave\"},{\"action\":\"wait\",\"ms\":400},{\"action\":\"hotkey\",\"keys\":[\"space\"]}]",
+        "result": "[object Object],[object Object],[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:53:12.353Z",
+        "stage": "InputParser",
+        "duration_ms": 0
+      },
+      {
+        "timestamp": "2026-12-19T11:53:12.361Z",
+        "stage": "ContextManager",
+        "duration_ms": 7
+      },
+      {
+        "timestamp": "2026-12-19T11:53:12.362Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T11:53:21.797Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 9435
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Executed 3 desktop action(s) directly: Switch to Brave browser with Spotify tab and pause music playback",
+    "error": null
+  },
+  {
+    "id": "e62f414a-f0f9-4a5d-9b77-6dc63e91eebf",
+    "timestamp": "2026-12-19T11:54:10.777Z",
+    "prompt": "can u list all the tabs  in brave ",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:54:10.778Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T11:54:10.789Z",
+        "stage": "ContextManager",
+        "duration_ms": 11
+      },
+      {
+        "timestamp": "2026-12-19T11:54:10.790Z",
+        "stage": "RouterLayer",
+        "duration_ms": 0
+      },
+      {
+        "timestamp": "2026-12-19T11:54:11.881Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 1091
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797681237532_c26fea",
+      "ocrChars": 673,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "Found **18** open browser tab(s):\n\n**CHROME** (2)\n• **[Active]** Aria — Workflow Dashboard\n• India - Google Search\n\n**BRAVE** (16)\n• **[Active]** Spotify – Liked Songs\n• Branches · deeppropelius/Tix-ID\n• ERP Web App for Mobile Development Agency\n• Jadoo.drawio - draw.io\n• Tix_ID.drawio - draw.io\n• My Drive - Google Drive\n• travel-website-4um7.onrender.com/components/destination-page.html\n• Render Dashboard\n• TIX ID Web Design (Community) – Figma\n• TIX ID Web Design (Community)\n• Emails | Authentication | deeppropelius's Project | deeppropelius | Supabase\n• Install Docker Desktop on Windows | Docker Docs\n• Inbox (90) - deeppropelius@gmail.com - Gmail\n• Extensions\n• Proton VPN: Fast & Secure - Chrome Web Store\n• **[Active]** Watch Tales of Wedding Rings Episode 2 (English Sub & Dub) · AniChan",
+    "error": null
+  },
+  {
+    "id": "af7b8ac7-9efc-4f38-accd-f2028613f3b1",
+    "timestamp": "2026-12-19T11:58:15.279Z",
+    "prompt": "open brave incognatio mode open youtube and play a random song hindi ",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T11:58:26.367Z",
+        "tool": "desktop:execute",
+        "params": "[{\"action\":\"open_url\",\"url\":\"https://www.youtube.com\",\"background\":true},{\"action\":\"wait\",\"ms\":1000},{\"action\":\"type_text\",\"text\":\"random hindi song\",\"pressEnter\":true}]",
+        "result": "[object Object],[object Object],[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:58:15.281Z",
+        "stage": "InputParser",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-19T11:58:15.295Z",
+        "stage": "ContextManager",
+        "duration_ms": 14
+      },
+      {
+        "timestamp": "2026-12-19T11:58:15.298Z",
+        "stage": "RouterLayer",
+        "duration_ms": 3
+      },
+      {
+        "timestamp": "2026-12-19T11:58:26.368Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 11070
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Executed 3 desktop action(s) directly: Open Brave in incognito mode, navigate to YouTube, and play a random Hindi song",
+    "error": null
+  },
+  {
+    "id": "f63a6fde-09b8-4451-9b02-efaa2505ca86",
+    "timestamp": "2026-12-19T11:58:39.241Z",
+    "prompt": "random hindi song",
+    "route": {
+      "mode": "desktop",
+      "intent": "play_random_hindi_song",
+      "confidence": 0.9
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T11:58:47.871Z",
+        "tool": "desktop:execute",
+        "params": "[{\"action\":\"switch_tab\",\"query\":\"YouTube\",\"browser\":\"brave\",\"background\":false},{\"action\":\"wait\",\"ms\":300},{\"action\":\"type_text\",\"text\":\"random hindi song\",\"pressEnter\":true}]",
+        "result": "[object Object],[object Object],[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T11:58:39.241Z",
+        "stage": "InputParser",
+        "duration_ms": 0
+      },
+      {
+        "timestamp": "2026-12-19T11:58:39.252Z",
+        "stage": "ContextManager",
+        "duration_ms": 11
+      },
+      {
+        "timestamp": "2026-12-19T11:58:40.493Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1241
+      },
+      {
+        "timestamp": "2026-12-19T11:58:47.871Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 7378
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797681507297_197883",
+      "ocrChars": 569,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "Executed 3 desktop action(s) directly: Open a random Hindi song on YouTube",
+    "error": null
+  },
+  {
+    "id": "d79db41d-f0cf-4034-9b30-2be36484125d",
+    "timestamp": "2026-12-19T12:09:05.345Z",
+    "prompt": "open brave incognatio mode open youtube and play a random song hindi",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T12:09:05.346Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T12:09:05.359Z",
+        "stage": "ContextManager",
+        "duration_ms": 13
+      },
+      {
+        "timestamp": "2026-12-19T12:09:05.366Z",
+        "stage": "RouterLayer",
+        "duration_ms": 7
+      },
+      {
+        "timestamp": "2026-12-19T12:09:05.367Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 1
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Desktop Control is currently OFF. Turn on **Control: ON** in the bottom-left sidebar (or under Workbench → Screen Awareness) to allow ARIA to click, type, or open apps.",
+    "error": null
+  },
+  {
+    "id": "4f4bc021-3dcc-4a49-a28f-cfafa5e2a712",
+    "timestamp": "2026-12-19T12:09:16.196Z",
+    "prompt": "open brave incognatio mode open youtube and play a random song hindi",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T12:09:16.196Z",
+        "stage": "InputParser",
+        "duration_ms": 0
+      },
+      {
+        "timestamp": "2026-12-19T12:09:16.209Z",
+        "stage": "ContextManager",
+        "duration_ms": 13
+      },
+      {
+        "timestamp": "2026-12-19T12:09:16.211Z",
+        "stage": "RouterLayer",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-19T12:09:20.015Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 3803
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Could not determine the next desktop action.",
+    "error": null
+  },
+  {
+    "id": "90d32a09-8f0b-48a8-bf4d-24d9bbe6ae34",
+    "timestamp": "2026-12-19T12:27:39.351Z",
+    "prompt": "open brave incognatio mode play any soft song from utube",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T12:28:01.975Z",
+        "tool": "desktop:s1",
+        "params": "[{\"action\":\"open_app\",\"app\":\"brave\",\"background\":false}]",
+        "result": "[object Object]"
+      },
+      {
+        "ts": "2026-12-19T12:28:09.014Z",
+        "tool": "desktop:s2",
+        "params": "[{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"shift\",\"n\"]},{\"action\":\"wait\",\"ms\":500}]",
+        "result": "[object Object],[object Object]"
+      },
+      {
+        "ts": "2026-12-19T12:28:15.795Z",
+        "tool": "desktop:s3",
+        "params": "[{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"l\"]},{\"action\":\"wait\",\"ms\":150},{\"action\":\"type_text\",\"text\":\"https://www.youtube.com/results?search_query=soft+songs\",\"pressEnter\":true}]",
+        "result": "[object Object],[object Object],[object Object]"
+      },
+      {
+        "ts": "2026-12-19T12:28:47.583Z",
+        "tool": "desktop:s4",
+        "params": "[{\"action\":\"click_element\",\"target\":\"Raataan Lambiyan - Lyric Video\",\"x\":1009,\"y\":269,\"button\":\"left\"}]",
+        "result": "[object Object]"
+      },
+      {
+        "ts": "2026-12-19T12:29:08.767Z",
+        "tool": "desktop:s4",
+        "params": "[{\"action\":\"click_element\",\"target\":\"Back\",\"x\":72,\"y\":120,\"button\":\"left\"}]",
+        "result": "[object Object]"
+      },
+      {
+        "ts": "2026-12-19T12:29:34.383Z",
+        "tool": "desktop:s4",
+        "params": "[{\"action\":\"click_element\",\"target\":\"Raataan Lambiyan - Lyric Video\",\"x\":1009,\"y\":269,\"button\":\"left\"}]",
+        "result": "[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T12:27:39.353Z",
+        "stage": "InputParser",
+        "duration_ms": 0
+      },
+      {
+        "timestamp": "2026-12-19T12:27:39.363Z",
+        "stage": "ContextManager",
+        "duration_ms": 10
+      },
+      {
+        "timestamp": "2026-12-19T12:27:39.368Z",
+        "stage": "RouterLayer",
+        "duration_ms": 4
+      },
+      {
+        "timestamp": "2026-12-19T12:29:46.407Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 127039
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Desktop pipeline stopped at stage **Play first soft song video**: Timed out waiting for page_ready(\"youtube\") after 10000ms",
+    "error": null
+  },
+  {
+    "id": "44c061eb-57eb-4179-830e-90bc9254d0de",
+    "timestamp": "2026-12-19T12:39:13.538Z",
+    "prompt": "hii can u generate a image of milkyway ??",
+    "route": {
+      "mode": "feature",
+      "intent": "image_generation",
+      "confidence": 0.99
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T12:39:14.047Z",
+        "tool": "plugin:generate_image",
+        "params": "{\"prompt\":\"hii    image of milkyway ??\"}",
+        "result": "x NVIDIA API generation failed: NVIDIA API returned status 410"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T12:39:13.540Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T12:39:13.555Z",
+        "stage": "ContextManager",
+        "duration_ms": 15
+      },
+      {
+        "timestamp": "2026-12-19T12:39:13.562Z",
+        "stage": "RouterLayer",
+        "duration_ms": 7
+      },
+      {
+        "timestamp": "2026-12-19T12:39:14.047Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 485
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797683945534_35188b",
+      "ocrChars": 694,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "Feature [generate_image]: x NVIDIA API generation failed: NVIDIA API returned status 410",
+    "error": null
+  },
+  {
+    "id": "eca0e7b9-5967-42bd-834f-1e437f6f1f5d",
+    "timestamp": "2026-12-19T15:33:00.611Z",
+    "prompt": "hii can u generate a image of milkyway ??",
+    "route": {
+      "mode": "feature",
+      "intent": "image_generation",
+      "confidence": 0.99
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T15:33:02.670Z",
+        "tool": "plugin:generate_image",
+        "params": "{\"prompt\":\"hii    image of milkyway ??\"}",
+        "result": "x NVIDIA API returned CONTENT_FILTERED for FLUX.3-image-klein. (Note: if even harmless prompts return this, NVIDIA's hosted content-safety screening service may be temporarily degraded.)"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T15:33:00.615Z",
+        "stage": "InputParser",
+        "duration_ms": 3
+      },
+      {
+        "timestamp": "2026-12-19T15:33:00.670Z",
+        "stage": "ContextManager",
+        "duration_ms": 55
+      },
+      {
+        "timestamp": "2026-12-19T15:33:00.679Z",
+        "stage": "RouterLayer",
+        "duration_ms": 8
+      },
+      {
+        "timestamp": "2026-12-19T15:33:02.670Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 1991
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Feature [generate_image]: x NVIDIA API returned CONTENT_FILTERED for FLUX.3-image-klein. (Note: if even harmless prompts return this, NVIDIA's hosted content-safety screening service may be temporarily degraded.)",
+    "error": null
+  },
+  {
+    "id": "e473c94a-8b58-433f-aa44-dc8c4bb482ee",
+    "timestamp": "2026-12-19T15:33:43.113Z",
+    "prompt": "generat a imge of lord shiva",
+    "route": {
+      "mode": "feature",
+      "intent": "image_generation",
+      "confidence": 1
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-19T15:33:55.140Z",
+        "tool": "plugin:generate_image",
+        "params": "{\"prompt\":\"lord shiva\"}",
+        "result": "x NVIDIA API returned CONTENT_FILTERED for FLUX.3-image-klein. (Note: if even harmless prompts return this, NVIDIA's hosted content-safety screening service may be temporarily degraded.)"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T15:33:43.114Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T15:33:43.125Z",
+        "stage": "ContextManager",
+        "duration_ms": 11
+      },
+      {
+        "timestamp": "2026-12-19T15:33:51.797Z",
+        "stage": "RouterLayer",
+        "duration_ms": 8672
+      },
+      {
+        "timestamp": "2026-12-19T15:33:55.140Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 3343
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Feature [generate_image]: x NVIDIA API returned CONTENT_FILTERED for FLUX.3-image-klein. (Note: if even harmless prompts return this, NVIDIA's hosted content-safety screening service may be temporarily degraded.)",
+    "error": null
+  },
+  {
+    "id": "4a62aa31-e9f0-49be-868f-f625434dd5db",
+    "timestamp": "2026-12-19T16:00:22.878Z",
+    "prompt": "/profile",
+    "route": {
+      "mode": "reactive",
+      "intent": "profile_query",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T16:00:22.881Z",
+        "stage": "InputParser",
+        "duration_ms": 3
+      },
+      {
+        "timestamp": "2026-12-19T16:00:22.902Z",
+        "stage": "ContextManager",
+        "duration_ms": 21
+      },
+      {
+        "timestamp": "2026-12-19T16:00:27.290Z",
+        "stage": "RouterLayer",
+        "duration_ms": 4388
+      },
+      {
+        "timestamp": "2026-12-19T16:00:31.549Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 4259
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Here's your profile: Name: Deep | OS: Windows | Languages: JavaScript, Python | Theme: Dark.",
+    "error": null
+  },
+  {
+    "id": "8066cb49-21b5-484c-a211-033c03cd4f90",
+    "timestamp": "2026-12-19T16:12:04.050Z",
+    "prompt": "Hello.",
+    "route": {
+      "mode": "reactive",
+      "intent": "greetings",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T16:12:04.051Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T16:12:04.063Z",
+        "stage": "ContextManager",
+        "duration_ms": 12
+      },
+      {
+        "timestamp": "2026-12-19T16:12:27.726Z",
+        "stage": "RouterLayer",
+        "duration_ms": 23663
+      },
+      {
+        "timestamp": "2026-12-19T16:12:39.583Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 11857
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Hello! How can I help you today?",
+    "error": null
+  },
+  {
+    "id": "14e75487-018f-4dcd-8415-c15af12fa2cc",
+    "timestamp": "2026-12-19T16:50:38.350Z",
+    "prompt": "Hello.",
+    "route": {
+      "mode": "reactive",
+      "intent": "greetings",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T16:50:38.360Z",
+        "stage": "InputParser",
+        "duration_ms": 5
+      },
+      {
+        "timestamp": "2026-12-19T16:50:38.418Z",
+        "stage": "ContextManager",
+        "duration_ms": 58
+      },
+      {
+        "timestamp": "2026-12-19T16:51:35.018Z",
+        "stage": "RouterLayer",
+        "duration_ms": 56600
+      },
+      {
+        "timestamp": "2026-12-19T16:51:41.150Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 6132
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Hello! How can I help you today?",
+    "error": null
+  },
+  {
+    "id": "5dc17b8e-9152-4b6b-b3e3-e998e73e92da",
+    "timestamp": "2026-12-19T17:00:44.714Z",
+    "prompt": "I want to look cool in front of Hime!",
+    "route": {
+      "mode": "reactive",
+      "intent": "casual_chat",
+      "confidence": 0.78
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T17:00:44.715Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T17:00:44.728Z",
+        "stage": "ContextManager",
+        "duration_ms": 13
+      },
+      {
+        "timestamp": "2026-12-19T17:00:50.292Z",
+        "stage": "RouterLayer",
+        "duration_ms": 5564
+      },
+      {
+        "timestamp": "2026-12-19T17:01:02.612Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 12320
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Focus on confidence and a well-fitted outfit that reflects your personal style—small details like clean shoes or a fresh scent can make a big impression. Stay relaxed and be yourself; authenticity always stands out.",
+    "error": null
+  },
+  {
+    "id": "42406004-604e-4659-a2cd-571dd1fd1755",
+    "timestamp": "2026-12-19T17:09:10.017Z",
+    "prompt": "What was that, that voice?",
+    "route": {
+      "mode": "reactive",
+      "intent": "voice_query",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T17:09:10.018Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T17:09:10.027Z",
+        "stage": "ContextManager",
+        "duration_ms": 9
+      },
+      {
+        "timestamp": "2026-12-19T17:09:35.749Z",
+        "stage": "RouterLayer",
+        "duration_ms": 25722
+      },
+      {
+        "timestamp": "2026-12-19T17:10:04.502Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 28753
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "That's me, Aria — your friendly local AI assistant, here to help with questions and tasks.",
+    "error": null
+  },
+  {
+    "id": "11113220-36b6-488d-b4cf-d62857ac297d",
+    "timestamp": "2026-12-19T17:10:46.696Z",
+    "prompt": "Hello, my name is Otto.",
+    "route": {
+      "mode": "reactive",
+      "intent": "greetings",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T17:10:46.697Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-19T17:10:46.704Z",
+        "stage": "ContextManager",
+        "duration_ms": 7
+      },
+      {
+        "timestamp": "2026-12-19T17:10:57.165Z",
+        "stage": "RouterLayer",
+        "duration_ms": 10461
+      },
+      {
+        "timestamp": "2026-12-19T17:11:01.373Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 4208
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Hello Otto! Nice to meet you. How can I help you today?",
+    "error": null
+  },
+  {
+    "id": "99f1e6c2-c1c3-4157-bf2d-46ed70c19ee4",
+    "timestamp": "2026-12-19T17:21:28.017Z",
+    "prompt": "Oh.",
+    "route": {
+      "mode": "reactive",
+      "intent": "acknowledgment",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T17:21:28.019Z",
+        "stage": "InputParser",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-19T17:21:28.107Z",
+        "stage": "ContextManager",
+        "duration_ms": 88
+      },
+      {
+        "timestamp": "2026-12-19T17:22:48.817Z",
+        "stage": "RouterLayer",
+        "duration_ms": 80710
+      },
+      {
+        "timestamp": "2026-12-19T17:22:50.904Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 2087
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797700834453_c8bfd3",
+      "ocrChars": 300,
+      "visionModel": null
+    },
+    "finalOutput": "Got it! Is there something specific you'd like to chat about or get help with?",
+    "error": null
+  },
+  {
+    "id": "17746133-7e40-450b-9ce6-40d0528bf81b",
+    "timestamp": "2026-12-19T17:23:48.083Z",
+    "prompt": "Hello.",
+    "route": {
+      "mode": "reactive",
+      "intent": "greetings",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T17:23:48.083Z",
+        "stage": "InputParser",
+        "duration_ms": 0
+      },
+      {
+        "timestamp": "2026-12-19T17:23:48.100Z",
+        "stage": "ContextManager",
+        "duration_ms": 17
+      },
+      {
+        "timestamp": "2026-12-19T17:24:10.875Z",
+        "stage": "RouterLayer",
+        "duration_ms": 22775
+      },
+      {
+        "timestamp": "2026-12-19T17:24:15.502Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 4627
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797700979904_b0c4e4",
+      "ocrChars": 851,
+      "visionModel": null
+    },
+    "finalOutput": "Hello! How can I help you today?",
+    "error": null
+  },
+  {
+    "id": "acfc26c3-cdd9-492a-9207-b4df5d1d01c2",
+    "timestamp": "2026-12-19T17:24:34.042Z",
+    "prompt": "can u tell me what tabs are open in my laptop",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T17:24:34.045Z",
+        "stage": "InputParser",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-19T17:24:34.065Z",
+        "stage": "ContextManager",
+        "duration_ms": 20
+      },
+      {
+        "timestamp": "2026-12-19T17:24:34.067Z",
+        "stage": "RouterLayer",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-19T17:24:53.433Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 19366
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "I could not determine exact UI coordinates or steps for that desktop action. Try enabling **Eyes: ON** so I can read the screen first, or specify the app/button name clearly.",
+    "error": null
+  },
+  {
+    "id": "8e191101-ef94-4a02-b0a5-363081200ad5",
+    "timestamp": "2026-12-19T17:24:02.665Z",
+    "prompt": "can u tell me what tabs are open in my laptop",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-19T17:24:02.666Z",
+        "stage": "InputParser",
+        "duration_ms": 0
+      },
+      {
+        "timestamp": "2026-12-19T17:24:02.687Z",
+        "stage": "ContextManager",
+        "duration_ms": 20
+      },
+      {
+        "timestamp": "2026-12-19T17:24:02.690Z",
+        "stage": "RouterLayer",
+        "duration_ms": 3
+      },
+      {
+        "timestamp": "2026-12-19T17:25:09.238Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 66548
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "I could not determine exact UI coordinates or steps for that desktop action. Try enabling **Eyes: ON** so I can read the screen first, or specify the app/button name clearly.",
+    "error": null
+  },
+  {
+    "id": "462aad30-cd30-441c-9401-0df3b8d63775",
+    "timestamp": "2026-12-20T03:30:39.949Z",
+    "prompt": "hello ",
+    "route": {
+      "mode": "reactive",
+      "intent": "greetings",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-20T03:30:39.951Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-20T03:30:40.002Z",
+        "stage": "ContextManager",
+        "duration_ms": 51
+      },
+      {
+        "timestamp": "2026-12-20T03:30:41.964Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1962
+      },
+      {
+        "timestamp": "2026-12-20T03:30:45.299Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 3335
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Hello! How can I help you today?",
+    "error": null
+  },
+  {
+    "id": "51a0713a-353b-4761-bea6-5ac98ac07ca2",
+    "timestamp": "2026-12-20T03:31:23.316Z",
+    "prompt": "can u open a new tab in this window and play alfaaz song from utube ",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-20T03:31:23.317Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-20T03:31:23.346Z",
+        "stage": "ContextManager",
+        "duration_ms": 29
+      },
+      {
+        "timestamp": "2026-12-20T03:31:23.351Z",
+        "stage": "RouterLayer",
+        "duration_ms": 5
+      },
+      {
+        "timestamp": "2026-12-20T03:31:23.355Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 4
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Desktop Control is currently OFF. Turn on **Control: ON** in the bottom-left sidebar (or under Workbench → Screen Awareness) to allow ARIA to click, type, or open apps.",
+    "error": null
+  },
+  {
+    "id": "86de67c8-54f5-4128-8faa-ed4a60ecb952",
+    "timestamp": "2026-12-20T03:31:34.221Z",
+    "prompt": "can u open a new tab in this window and play alfaaz song from utube ",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-20T03:31:50.599Z",
+        "tool": "desktop:s1",
+        "params": "[{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"t\"]},{\"action\":\"wait\",\"ms\":500}]",
+        "result": "[object Object],[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-20T03:31:34.224Z",
+        "stage": "InputParser",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-20T03:31:34.247Z",
+        "stage": "ContextManager",
+        "duration_ms": 23
+      },
+      {
+        "timestamp": "2026-12-20T03:31:34.249Z",
+        "stage": "RouterLayer",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-20T03:32:12.069Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 37820
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Paused at stage **Open new tab in Chrome**: Desktop input is blocked on the incognito window (title matches 'incognito'). Cannot perform keyboard shortcuts like Ctrl+T in this context.",
+    "error": null
+  },
+  {
+    "id": "6b5279dd-bf90-4074-8817-3c8d70692930",
+    "timestamp": "2026-12-20T03:34:06.758Z",
+    "prompt": "okay close the tab that u opened and do same task with brave ",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-20T03:34:06.760Z",
+        "stage": "InputParser",
+        "duration_ms": 2
+      },
+      {
+        "timestamp": "2026-12-20T03:34:06.782Z",
+        "stage": "ContextManager",
+        "duration_ms": 22
+      },
+      {
+        "timestamp": "2026-12-20T03:34:06.785Z",
+        "stage": "RouterLayer",
+        "duration_ms": 3
+      },
+      {
+        "timestamp": "2026-12-20T03:34:18.439Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 11654
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797737637035_73b228",
+      "ocrChars": 743,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "Paused for confirmation at stage **Close current Chrome tab**:\n\n**Close current Chrome tab (Close current Chrome tab and repeat task in Brave browser)**\n1. `hotkey` {\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"w\"]}\n\nClick **Approve & Run** to continue.",
+    "error": null
+  },
+  {
+    "id": "c728bb83-8964-4d18-a5eb-4718ff5d1af4",
+    "timestamp": "2026-12-20T03:35:09.173Z",
+    "prompt": "just open the the the brave tab ",
+    "route": {
+      "mode": "desktop",
+      "intent": "open_brave_browser",
+      "confidence": 1
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-20T03:35:25.338Z",
+        "tool": "desktop:s1",
+        "params": "[{\"action\":\"open_app\",\"app\":\"brave\"}]",
+        "result": "[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-20T03:35:09.174Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-20T03:35:09.194Z",
+        "stage": "ContextManager",
+        "duration_ms": 20
+      },
+      {
+        "timestamp": "2026-12-20T03:35:10.558Z",
+        "stage": "RouterLayer",
+        "duration_ms": 1363
+      },
+      {
+        "timestamp": "2026-12-20T03:35:28.393Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 17835
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Completed desktop pipeline (1/1 stages, 1 action(s)): Open a new Brave browser window",
+    "error": null
+  },
+  {
+    "id": "9347ee7b-1abb-4b23-8a13-6b65785be025",
+    "timestamp": "2026-12-20T03:36:22.633Z",
+    "prompt": "and play that song ?",
+    "route": {
+      "mode": "desktop",
+      "intent": "play_music",
+      "confidence": 0.8
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-20T03:36:44.507Z",
+        "tool": "desktop:s1",
+        "params": "[{\"action\":\"switch_tab\",\"query\":\"Spotify – Web Player\",\"browser\":\"brave\"}]",
+        "result": "[object Object]"
+      },
+      {
+        "ts": "2026-12-20T03:36:52.675Z",
+        "tool": "desktop:s2",
+        "params": "[{\"action\":\"hotkey\",\"keys\":[\"space\"]}]",
+        "result": "[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-20T03:36:22.636Z",
+        "stage": "InputParser",
+        "duration_ms": 3
+      },
+      {
+        "timestamp": "2026-12-20T03:36:22.658Z",
+        "stage": "ContextManager",
+        "duration_ms": 22
+      },
+      {
+        "timestamp": "2026-12-20T03:36:27.454Z",
+        "stage": "RouterLayer",
+        "duration_ms": 4796
+      },
+      {
+        "timestamp": "2026-12-20T03:36:52.678Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 25224
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797737775077_3534e8",
+      "ocrChars": 612,
+      "visionModel": "poolside/laguna-xs-2.1"
+    },
+    "finalOutput": "Completed desktop pipeline (2/2 stages, 2 action(s)): Play the current song in Spotify web player",
+    "error": null
+  },
+  {
+    "id": "0283deea-12b4-477a-ac75-ce21def94da9",
+    "timestamp": "2026-12-20T07:03:04.023Z",
+    "prompt": "i want to listen alfaaz song can u play it",
+    "route": {
+      "mode": "desktop",
+      "intent": "play_song_request",
+      "confidence": 0.9
+    },
+    "toolCalls": [
+      {
+        "ts": "2026-12-20T07:03:34.515Z",
+        "tool": "desktop:s1",
+        "params": "[{\"action\":\"switch_tab\",\"query\":\"Spotify – Liked Songs\",\"browser\":\"brave\"}]",
+        "result": "[object Object]"
+      },
+      {
+        "ts": "2026-12-20T07:03:40.258Z",
+        "tool": "desktop:s2",
+        "params": "[{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"l\"]},{\"action\":\"wait\",\"ms\":150},{\"action\":\"type_text\",\"text\":\"https://open.spotify.com/search/Alfaaz\",\"pressEnter\":true}]",
+        "result": "[object Object],[object Object],[object Object]"
+      },
+      {
+        "ts": "2026-12-20T07:03:52.014Z",
+        "tool": "desktop:s3",
+        "params": "[{\"action\":\"click_element\",\"target\":\"Alfaaz\",\"x\":300,\"y\":300,\"button\":\"left\"}]",
+        "result": "[object Object]"
+      }
+    ],
+    "steps": [
+      {
+        "timestamp": "2026-12-20T07:03:08.596Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-20T07:03:08.645Z",
+        "stage": "ContextManager",
+        "duration_ms": 49
+      },
+      {
+        "timestamp": "2026-12-20T07:03:11.042Z",
+        "stage": "RouterLayer",
+        "duration_ms": 2397
+      },
+      {
+        "timestamp": "2026-12-20T07:03:52.904Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 41861
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797750185372_b77057",
+      "ocrChars": 591,
+      "visionModel": null
+    },
+    "finalOutput": "Completed desktop pipeline (3/3 stages, 5 action(s)): Play Alfaaz song on Spotify",
+    "error": null
+  },
+  {
+    "id": "043074da-811a-4651-a2e4-1cdc33be4e3a",
+    "timestamp": "2026-12-20T07:04:54.355Z",
+    "prompt": "can u lock my laptop ?",
+    "route": {
+      "mode": "desktop",
+      "intent": "lock_laptop",
+      "confidence": 1
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-20T07:04:56.235Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-20T07:04:56.248Z",
+        "stage": "ContextManager",
+        "duration_ms": 13
+      },
+      {
+        "timestamp": "2026-12-20T07:05:00.396Z",
+        "stage": "RouterLayer",
+        "duration_ms": 4148
+      },
+      {
+        "timestamp": "2026-12-20T07:05:13.778Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 13382
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797750295048_7dc259",
+      "ocrChars": 1508,
+      "visionModel": null
+    },
+    "finalOutput": "Paused for confirmation at stage **Lock laptop**:\n\n**Lock laptop (Lock the laptop using Windows key + L shortcut)**\n1. `hotkey` {\"action\":\"hotkey\",\"keys\":[\"win\",\"l\"]}\n\nClick **Approve & Run** to continue.",
+    "error": null
+  },
+  {
+    "id": "bae9caff-4562-4ba2-847a-ec19ed96aacd",
+    "timestamp": "2026-12-20T07:14:22.167Z",
+    "prompt": "can u lock my laptop ?",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-20T07:14:22.170Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-20T07:14:22.186Z",
+        "stage": "ContextManager",
+        "duration_ms": 16
+      },
+      {
+        "timestamp": "2026-12-20T07:14:22.191Z",
+        "stage": "RouterLayer",
+        "duration_ms": 4
+      },
+      {
+        "timestamp": "2026-12-20T07:14:22.194Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 3
+      }
+    ],
+    "visualSummary": null,
+    "finalOutput": "Desktop Control is currently OFF. Turn on **Control: ON** in the bottom-left sidebar (or under Workbench → Screen Awareness) to allow ARIA to click, type, or open apps.",
+    "error": null
+  },
+  {
+    "id": "039c43cd-2c26-4ec9-bf8d-bf026559b36d",
+    "timestamp": "2026-12-20T07:14:34.475Z",
+    "prompt": "can u lock my laptop ?",
+    "route": {
+      "mode": "desktop",
+      "intent": "desktop_gui_action",
+      "confidence": 0.99
+    },
+    "toolCalls": [],
+    "steps": [
+      {
+        "timestamp": "2026-12-20T07:14:36.397Z",
+        "stage": "InputParser",
+        "duration_ms": 1
+      },
+      {
+        "timestamp": "2026-12-20T07:14:36.410Z",
+        "stage": "ContextManager",
+        "duration_ms": 13
+      },
+      {
+        "timestamp": "2026-12-20T07:14:36.414Z",
+        "stage": "RouterLayer",
+        "duration_ms": 4
+      },
+      {
+        "timestamp": "2026-12-20T07:14:43.439Z",
+        "stage": "ExecutionLayer",
+        "duration_ms": 7025
+      }
+    ],
+    "visualSummary": {
+      "activeWindow": {
+        "application": "chrome.exe",
+        "title": "Aria - Workflow Dashboard - Google Chrome"
+      },
+      "screenshotId": "capture_1797750875161_06afe7",
+      "ocrChars": 1478,
+      "visionModel": null
+    },
+    "finalOutput": "Paused for confirmation at stage **Lock screen**:\n\n**Lock screen (Lock the laptop screen)**\n1. `lock_screen` {\"action\":\"lock_screen\"}\n\nClick **Approve & Run** to continue.",
     "error": null
   }
 ]

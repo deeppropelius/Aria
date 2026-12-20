@@ -8,15 +8,19 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "server": "node server/aria.js",
-    "start": "node server/aria.js"
+    "server": "node server/supervisor.js",
+    "server:direct": "node server/aria.js",
+    "start": "node server/supervisor.js"
   },
   "dependencies": {
+    "3": "^2.1.0",
     "docx-preview": "^0.3.7",
     "lucide-react": "^1.16.0",
+    "python": "^0.0.4",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
-    "three": "^0.184.0"
+    "three": "^0.184.0",
+    "version": "^0.1.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

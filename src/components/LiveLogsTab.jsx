@@ -1,22 +1,38 @@
 import { useState } from 'react';
-import { Search, Terminal } from 'lucide-react';
+import { Search, Terminal, Copy, Check, Info, AlertTriangle, Layers, Wrench } from 'lucide-react';
+import { LogIcon, getLogMeta } from './LogIcon';
 
 function LiveLogsTab({ logs = [] }) {
     const [logFilter, setLogFilter] = useState('all');
     const [logSearch, setLogSearch] = useState('');
+    const [copied, setCopied] = useState(false);
 
     const filteredLogs = logs.filter(l => {
+        const lvl = String(l.level || 'info').toLowerCase();
         const matchesLevel = logFilter === 'all' ||
-            (logFilter === 'info' && (l.level === 'info' || l.level === 'success')) ||
-            (logFilter === 'error' && (l.level === 'error' || l.level === 'warn')) ||
-            (logFilter === 'debug' && (l.level === 'debug' || l.level === 'stage'));
+            (logFilter === 'info' && (lvl === 'info' || lvl === 'success')) ||
+            (logFilter === 'error' && (lvl === 'error' || lvl === 'warn' || lvl === 'fail')) ||
+            (logFilter === 'stage' && (lvl === 'debug' || lvl === 'stage' || lvl === 'trace')) ||
+            (logFilter === 'tool' && lvl === 'tool');
 
         const matchesSearch = !logSearch ||
-            l.message.toLowerCase().includes(logSearch.toLowerCase()) ||
-            l.level.toLowerCase().includes(logSearch.toLowerCase());
+            String(l.message || '').toLowerCase().includes(logSearch.toLowerCase()) ||
+            lvl.includes(logSearch.toLowerCase());
 
         return matchesLevel && matchesSearch;
     });
+
+    const handleCopy = async () => {
+        if (!filteredLogs.length) return;
+        const text = filteredLogs
+            .map(l => `[${l.time}] [${getLogMeta(l.level).label}] ${l.message}`)
+            .join('\n');
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+        } catch {}
+    };
 
     return (
         <div className="workbench-logs-layout">
@@ -36,13 +52,19 @@ function LiveLogsTab({ logs = [] }) {
                         All ({logs.length})
                     </button>
                     <button className={`log-filter-btn info ${logFilter === 'info' ? 'active' : ''}`} onClick={() => setLogFilter('info')}>
-                        Info & Success
+                        <Info size={12} /> Info
                     </button>
                     <button className={`log-filter-btn error ${logFilter === 'error' ? 'active' : ''}`} onClick={() => setLogFilter('error')}>
-                        Errors & Warnings
+                        <AlertTriangle size={12} /> Warnings & Errors
                     </button>
-                    <button className={`log-filter-btn debug ${logFilter === 'debug' ? 'active' : ''}`} onClick={() => setLogFilter('debug')}>
-                        Debug & Stages
+                    <button className={`log-filter-btn stage ${logFilter === 'stage' ? 'active' : ''}`} onClick={() => setLogFilter('stage')}>
+                        <Layers size={12} /> Stages
+                    </button>
+                    <button className={`log-filter-btn tool ${logFilter === 'tool' ? 'active' : ''}`} onClick={() => setLogFilter('tool')}>
+                        <Wrench size={12} /> Tools
+                    </button>
+                    <button className="log-filter-btn copy-logs-btn" onClick={handleCopy} disabled={!filteredLogs.length} title="Copy filtered logs">
+                        {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? 'Copied' : 'Copy'}
                     </button>
                 </div>
             </div>
@@ -55,13 +77,19 @@ function LiveLogsTab({ logs = [] }) {
                     </div>
                 ) : (
                     <div className="logs-scroller">
-                        {filteredLogs.map((log) => (
-                            <div key={log.id} className={`log-line-item level-${log.level}`}>
-                                <span className="log-time">[{log.time}]</span>
-                                <span className="log-level">[{log.level.toUpperCase()}]</span>
-                                <span className="log-text">{log.message}</span>
-                            </div>
-                        ))}
+                        {filteredLogs.map((log) => {
+                            const { key, label } = getLogMeta(log.level);
+                            return (
+                                <div key={log.id} className={`log-line-item level-${key}`}>
+                                    <span className="log-time">{log.time}</span>
+                                    <span className={`log-badge level-${key}`}>
+                                        <LogIcon level={key} size={11} />
+                                        <span>{label}</span>
+                                    </span>
+                                    <span className="log-text">{log.message}</span>
+                                </div>
+                            );
+                        })}
                     </div>
                 )}
             </div>

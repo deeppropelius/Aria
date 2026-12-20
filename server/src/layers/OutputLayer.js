@@ -1,35 +1,203 @@
-// src/layers/OutputLayer.js
-// Ollama API caller with real-time token streaming + typed display helpers
-
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import Logger from '../utils/Logger.js';
 import { bus, AGENT_EVENTS } from '../core/EventBus.js';
+import { modelScoreManager } from './ModelScoreManager.js';
+
+export { modelScoreManager };
 
 export const OLLAMA_URL = 'http://127.0.0.1:11434/api/chat';
+export const NVIDIA_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 
-// ── Model Registry ──────────────────────────────────────────────────────────
+// ── Model Registry (NVIDIA-first using live models from GET /v1/models) ─────
 export const MODELS = {
-    ROUTER:   'llama3.2:1b',       // fast JSON classifier
-    REACTIVE: 'llama3:latest',     // chat / quick answers
-    COMPLEX:  'qwen2.5-coder:7b',  // code + multi-step planning
-    VERIFY:   'codellama:latest',  // code review
+    ROUTER:   'poolside/laguna-xs-2.1',                // verified ~1.1s non-reasoning JSON classifier
+    REACTIVE: 'nvidia/nemotron-3.5-lightning-30b-a3b',  // chat / streaming answers
+    COMPLEX:  'qwen/qwen4-35b-a3b',                     // coding + multi-step planning (~2.3s)
+    VERIFY:   'qwen/qwen4-35b-a3b',                     // starcoder2-15b returns 404 on this account
+    VISION:   'nvidia/nemotron-3.5-super-vl-120b-a12b', // multimodal VLM
+    EMBED:    'nvidia/nemotron-3.5-embed-1b',           // vector embeddings
 };
 
-export async function getInstalledModels() {
+// All 33 models returned by NVIDIA /v1/models (dynamically refreshed at runtime)
+export const NVIDIA_FALLBACK_CATALOG = [
+    'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'qwen/qwen4-35b-a3b',
+    'nvidia/nemotron-3-ultra-550b-a55b',
+    'moonshotai/kimi-k3.1-pro',
+    'minimaxai/minimax-m3.1-flash',
+    'z-ai/glm-5.3-flash',
+    'thinkingmachines/inkling-2-small',
+    'thinkingmachines/inkling-2-mini',
+    'stepfun-ai/step-5-preview',
+    'poolside/laguna-xs-2.1',
+    'nvidia/nemotron-3.5-bolt-e4b',
+    'nvidia/nemotron-3.5-decision-8b',
+    'perplexity-ai/pplx-decider-v1.3',
+    'bigcode/starcoder2-15b',
+    'google/gemma-3-12b-it',
+    'google/gemma-3-4b-it',
+    'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+    'nvidia/cosmos-reason2-8b',
+    'nvidia/llama-3.1-nemoguard-8b-topic-control',
+    'nvidia/llama-3.1-nemotron-safety-guard-8b-v3',
+    'nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1',
+    'nvidia/llama-3.2-nv-embedqa-1b-v1',
+    'nvidia/nemotron-3.5-embed-1b',
+    'nvidia/nemotron-3.5-embed-8b',
+    'nvidia/nv-embedqa-mistral-7b-v2',
+    'nvidia/embed-qa-4',
+    'nvidia/nvclip',
+    'nvidia/riva-translate-4b-instruct-v2',
+    'snowflake/arctic-embed-l',
+    'fastino/gliner2-pii',
+    'nvidia/ai-synthetic-video-detector',
+    'nvidia/ising-calibration-1.5-31b',
+];
+
+// Role-specific ordered fallback pools (verified live on account — dead 404 & DEGRADED endpoints removed)
+export const ROLE_FALLBACK_POOLS = {
+    ROUTER: [
+        'poolside/laguna-xs-2.1',
+        'qwen/qwen4-35b-a3b',
+        'nvidia/nemotron-3.5-lightning-30b-a3b',
+        'thinkingmachines/inkling-2-mini',
+    ],
+    DESKTOP: [
+        'poolside/laguna-xs-2.1',
+        'qwen/qwen4-35b-a3b',
+        'nvidia/nemotron-3.5-lightning-30b-a3b',
+        'thinkingmachines/inkling-2-mini',
+    ],
+    REACTIVE: [
+        'nvidia/nemotron-3.5-lightning-30b-a3b',
+        'poolside/laguna-xs-2.1',
+        'qwen/qwen4-35b-a3b',
+        'thinkingmachines/inkling-2-mini',
+    ],
+    COMPLEX: [
+        'qwen/qwen4-35b-a3b',
+        'poolside/laguna-xs-2.1',
+        'nvidia/nemotron-3.5-lightning-30b-a3b',
+        'thinkingmachines/inkling-2-mini',
+    ],
+    VERIFY: [
+        'qwen/qwen4-35b-a3b',
+        'poolside/laguna-xs-2.1',
+        'nvidia/nemotron-3.5-lightning-30b-a3b',
+        'thinkingmachines/inkling-2-mini',
+    ],
+    VISION_FALLBACK: [
+        'poolside/laguna-xs-2.1',
+        'qwen/qwen4-35b-a3b',
+        'nvidia/nemotron-3.5-lightning-30b-a3b',
+        'thinkingmachines/inkling-2-mini',
+    ],
+};
+
+// Keep ModelScoreManager baseScores synced with active pools on module load
+modelScoreManager.syncRolePools(ROLE_FALLBACK_POOLS);
+
+function classifyNvidiaModelRole(id) {
+    const low = id.toLowerCase();
+    if (/embed|nvclip|arctic-embed/.test(low)) return 'embedding';
+    if (/super-vl|omni|cosmos-reason|vlm|video-detector/.test(low)) return 'vision';
+    if (/guard|pii|safety/.test(low)) return 'safety';
+    if (/starcoder|coder|laguna/.test(low)) return 'coding';
+    return 'chat';
+}
+
+export function getNvidiaApiKey(workspaceDir = process.cwd()) {
+    if (process.env.NVIDIA_API_KEY) return process.env.NVIDIA_API_KEY;
+    if (process.env.image && process.env.image.startsWith('nvapi-')) return process.env.image;
+    try {
+        const __dirname = path.dirname(fileURLToPath(import.meta.url));
+        const SERVER_DIR = path.join(__dirname, '..', '..');
+        const envPaths = [
+            path.join(workspaceDir, '.env'),
+            path.join(process.cwd(), '.env'),
+            path.join(SERVER_DIR, '.env')
+        ];
+        for (const envPath of envPaths) {
+            if (fs.existsSync(envPath)) {
+                const envContent = fs.readFileSync(envPath, 'utf-8');
+                const nvMatch = envContent.match(/NVIDIA_API_KEY\s*=\s*["']?(nvapi-[^"'\s]+)["']?/);
+                if (nvMatch) return nvMatch[1];
+                const imgMatch = envContent.match(/image\s*=\s*["']?(nvapi-[^"'\s]+)["']?/);
+                if (imgMatch) return imgMatch[1];
+            }
+        }
+    } catch {}
+    return null;
+}
+
+let _ollamaCache = { models: [], checkedAt: 0 };
+const OLLAMA_CACHE_TTL_MS = 30_000;
+
+export async function getLocalOllamaModels({ force = false } = {}) {
+    const now = Date.now();
+    if (!force && _ollamaCache.checkedAt > 0 && (now - _ollamaCache.checkedAt < OLLAMA_CACHE_TTL_MS)) {
+        return _ollamaCache.models;
+    }
     try {
         const tagsUrl = OLLAMA_URL.replace('/chat', '/tags');
-        const res = await fetch(tagsUrl, { method: 'GET' });
-        if (!res.ok) return [];
+        const res = await fetch(tagsUrl, { method: 'GET', signal: AbortSignal.timeout(700) });
+        if (!res.ok) {
+            _ollamaCache = { models: [], checkedAt: now };
+            return [];
+        }
         const data = await res.json();
-        return (data.models || []).map(m => ({
+        const models = (data.models || []).map(m => ({
             name: m.name,
             size: m.size,
             format: m.details?.format || 'gguf',
             parameterSize: m.details?.parameter_size || 'N/A',
             quantizationLevel: m.details?.quantization_level || 'N/A'
         }));
+        _ollamaCache = { models, checkedAt: now };
+        return models;
     } catch {
+        _ollamaCache = { models: [], checkedAt: now };
         return [];
     }
+}
+
+export async function getInstalledModels() {
+    const nvKey = getNvidiaApiKey();
+    if (nvKey) {
+        try {
+            const res = await fetch(`${NVIDIA_BASE_URL}/models`, {
+                method: 'GET',
+                headers: { Authorization: `Bearer ${nvKey}` },
+                signal: AbortSignal.timeout(8_000),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                const ids = (data.data || []).map(m => m.id).sort();
+                if (ids.length > 0) {
+                    return ids.map(id => ({
+                        name: id,
+                        size: 0,
+                        format: 'nvidia-nim',
+                        parameterSize: classifyNvidiaModelRole(id),
+                        quantizationLevel: 'cloud-api',
+                    }));
+                }
+            }
+        } catch {}
+        // Return static catalog of all 33 models if list call times out
+        return NVIDIA_FALLBACK_CATALOG.map(id => ({
+            name: id,
+            size: 0,
+            format: 'nvidia-nim',
+            parameterSize: classifyNvidiaModelRole(id),
+            quantizationLevel: 'cloud-api',
+        }));
+    }
+
+    return getLocalOllamaModels();
 }
 
 let cachedInstalledModels = null;
@@ -46,36 +214,34 @@ export async function refreshInstalledModels() {
     return list;
 }
 
+function pickBestInstalledMatch(requestedModel, installed) {
+    if (!installed || installed.length === 0) return requestedModel;
+    if (installed.includes(requestedModel)) return requestedModel;
+
+    const cleanName = String(requestedModel).split(':')[0];
+    const matchWithoutTag = installed.find(m => m.split(':')[0] === cleanName);
+    if (matchWithoutTag) return matchWithoutTag;
+
+    const low = String(requestedModel).toLowerCase();
+    if (low.includes('coder') || low.includes('qwen') || low.includes('starcoder')) {
+        const fallback = installed.find(m => /coder|qwen|starcoder|llama3/i.test(m));
+        if (fallback) return fallback;
+    } else if (low.includes('1b') || low.includes('router') || low.includes('3.2') || low.includes('laguna')) {
+        const fallback = installed.find(m => /1b|3b|8b|llama3\.2|llama3/i.test(m));
+        if (fallback) return fallback;
+    }
+
+    return installed[0];
+}
+
 export async function resolveModelFallback(requestedModel) {
     try {
         const installedList = await refreshInstalledModels();
         if (!installedList || installedList.length === 0) {
             return requestedModel;
         }
-        
         const installed = installedList.map(m => typeof m === 'string' ? m : m.name);
-        
-        // Exact match
-        if (installed.includes(requestedModel)) {
-            return requestedModel;
-        }
-        
-        // Match without tag
-        const cleanName = requestedModel.split(':')[0];
-        const matchWithoutTag = installed.find(m => m.split(':')[0] === cleanName);
-        if (matchWithoutTag) return matchWithoutTag;
-
-        // Try standard category matches
-        if (requestedModel.includes('coder') || requestedModel.includes('qwen')) {
-            const fallback = installed.find(m => m.includes('coder') || m.includes('qwen') || m.includes('llama3'));
-            if (fallback) return fallback;
-        } else if (requestedModel.includes('1b') || requestedModel.includes('router') || requestedModel.includes('3.2')) {
-            const fallback = installed.find(m => m.includes('1b') || m.includes('3b') || m.includes('8b') || m.includes('llama3.2') || m.includes('llama3'));
-            if (fallback) return fallback;
-        }
-
-        // Return first installed model as ultimate fallback
-        return installed[0];
+        return pickBestInstalledMatch(requestedModel, installed);
     } catch {
         return requestedModel;
     }
@@ -107,69 +273,104 @@ export function extractJson(text) {
     return null;
 }
 
-// ── Non-streaming call (JSON mode) ─────────────────────────────────────────
-export async function callOllama(messages, model = MODELS.REACTIVE, jsonFormat = false, signal = null) {
-    const resolvedModel = await resolveModelFallback(model);
-    if (resolvedModel !== model) {
-        Logger.warn(`[Model Fallback] Requested model "${model}" not found. Using "${resolvedModel}".`);
-    }
-    const payload    = { model: resolvedModel, messages, stream: false };
-    if (jsonFormat) payload.format = 'json';
+// ── Shared Abort + Stream Helpers ───────────────────────────────────────────
+function createLinkedAbortController(signal, timeoutMs) {
     const controller = new AbortController();
-    const timer      = setTimeout(() => controller.abort(), 120_000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let onAbort = null;
     if (signal) {
         if (signal.aborted) {
             controller.abort();
         } else {
-            signal.addEventListener('abort', () => controller.abort());
+            onAbort = () => controller.abort();
+            signal.addEventListener('abort', onAbort, { once: true });
         }
     }
-    try {
-        const res = await fetch(OLLAMA_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-            signal: controller.signal
-        });
+    const cleanup = () => {
         clearTimeout(timer);
-        if (!res.ok) throw new Error(`Ollama HTTP ${res.status}: ${res.statusText}`);
-        const data = await res.json();
-        return data.message?.content ?? null;
-    } catch (err) {
-        clearTimeout(timer);
-        const cause = err.cause ? ` | ${err.cause.code ?? err.cause.message ?? err.cause}` : '';
-        Logger.error(`Ollama [${model}] unreachable: ${err.message}${cause}`);
-        Logger.warn('→ Make sure Ollama is running: ollama serve');
-        return null;
-    }
+        if (signal && onAbort) {
+            signal.removeEventListener('abort', onAbort);
+        }
+    };
+    return { controller, cleanup };
 }
 
-// ── Streaming call — emits tokens in real-time ──────────────────────────────
-export async function callOllamaStream(messages, model = MODELS.REACTIVE, onToken = null, signal = null) {
-    const resolvedModel = await resolveModelFallback(model);
-    if (resolvedModel !== model) {
-        Logger.warn(`[Model Fallback] Requested model "${model}" not found. Using "${resolvedModel}".`);
+function emitToken(token, onToken) {
+    if (!token) return;
+    if (onToken) onToken(token);
+    else Logger.token(token);
+    bus.emit(AGENT_EVENTS.STREAM_TOKEN, { token });
+}
+
+function emitChunkedStream(text, onToken, chunkSize = 20) {
+    for (let i = 0; i < text.length; i += chunkSize) {
+        const chunk = text.slice(i, i + chunkSize);
+        if (onToken) onToken(chunk);
+        bus.emit(AGENT_EVENTS.STREAM_TOKEN, { token: chunk });
     }
-    const payload = { model: resolvedModel, messages, stream: true };
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 180_000);
-    if (signal) {
-        if (signal.aborted) {
-            controller.abort();
-        } else {
-            signal.addEventListener('abort', () => controller.abort());
-        }
+    bus.emit(AGENT_EVENTS.STREAM_DONE, { totalTokens: text.length });
+}
+
+function isNetworkFailure(err) {
+    const msg = String(err?.message || '');
+    const code = String(err?.cause?.code || '');
+    return msg === 'fetch failed' || /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET/i.test(code);
+}
+
+function inferRoleFromModel(model) {
+    for (const [role, m] of Object.entries(MODELS)) {
+        if (m === model && ROLE_FALLBACK_POOLS[role]) return role;
     }
+    return 'REACTIVE';
+}
+
+// ── Single-Provider Model Invokers ──────────────────────────────────────────
+async function invokeNvidiaOnce(messages, apiKey, modelName, { stream = false, onToken = null, signal = null, timeoutMs = null, maxTokens = null, role = null } = {}) {
+    const NVIDIA_NIM_URL = `${NVIDIA_BASE_URL}/chat/completions`;
+    const defaultTimeout = role === 'ROUTER' || role === 'VISION_FALLBACK'
+        ? 8_000
+        : (stream ? 25_000 : 15_000);
+    const effectiveTimeout = timeoutMs ?? defaultTimeout;
+    const effectiveMaxTokens = maxTokens ?? (role === 'ROUTER' ? 512 : 2048);
+    const { controller, cleanup } = createLinkedAbortController(signal, effectiveTimeout);
 
     try {
-        const res = await fetch(OLLAMA_URL, {
+        const res = await fetch(NVIDIA_NIM_URL, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-            signal: controller.signal
+            headers: {
+                'Authorization': `Bearer ${apiKey}`,
+                'Content-Type': 'application/json',
+                'Accept': stream ? 'text/event-stream' : 'application/json',
+            },
+            body: JSON.stringify({
+                model: modelName,
+                messages,
+                temperature: role === 'ROUTER' ? 0.0 : (stream ? 0.5 : 0.4),
+                top_p: 0.95,
+                max_tokens: effectiveMaxTokens,
+                stream,
+            }),
+            signal: controller.signal,
         });
-        clearTimeout(timer);
-        if (!res.ok) throw new Error(`Ollama HTTP ${res.status}: ${res.statusText}`);
+        cleanup();
+
+        if (!res.ok) {
+            const errText = await res.text().catch(() => '');
+            return { text: null, networkDown: false, error: `HTTP ${res.status}: ${errText.slice(0, 120)}` };
+        }
+
+        if (!stream) {
+            const data = await res.json();
+            const msg = data.choices?.[0]?.message;
+            const content = msg?.content || msg?.reasoning_content || '';
+            return content
+                ? { text: content, networkDown: false, error: null }
+                : { text: null, networkDown: false, error: 'Empty response' };
+        }
+
+        if (!res.body) {
+            return { text: null, networkDown: false, error: 'Missing stream body' };
+        }
 
         let fullText = '';
         const decoder = new TextDecoder();
@@ -178,7 +379,73 @@ export async function callOllamaStream(messages, model = MODELS.REACTIVE, onToke
         for await (const chunk of res.body) {
             buf += decoder.decode(chunk, { stream: true });
             const lines = buf.split('\n');
-            buf = lines.pop(); // keep incomplete line in buffer
+            buf = lines.pop();
+            for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed.startsWith('data:')) continue;
+                const payloadStr = trimmed.slice(5).trim();
+                if (payloadStr === '[DONE]') break;
+                try {
+                    const data = JSON.parse(payloadStr);
+                    const token = data.choices?.[0]?.delta?.content || '';
+                    if (token) {
+                        fullText += token;
+                        emitToken(token, onToken);
+                    }
+                } catch { /* skip malformed SSE line */ }
+            }
+        }
+
+        if (fullText) {
+            bus.emit(AGENT_EVENTS.STREAM_DONE, { totalTokens: fullText.length });
+            return { text: fullText, networkDown: false, error: null };
+        }
+        return { text: null, networkDown: false, error: 'Empty stream response' };
+    } catch (err) {
+        cleanup();
+        if (signal?.aborted) return { text: null, networkDown: false, aborted: true, error: 'Aborted' };
+        if (err?.name === 'AbortError' || /aborted/i.test(String(err?.message || ''))) {
+            return { text: null, networkDown: false, error: `Request timed out after ${effectiveTimeout}ms` };
+        }
+        return { text: null, networkDown: isNetworkFailure(err), error: err.message };
+    }
+}
+
+async function invokeOllamaOnce(messages, modelName, { jsonFormat = false, stream = false, onToken = null, signal = null, timeoutMs = null } = {}) {
+    const effectiveTimeout = timeoutMs ?? (stream ? 180_000 : 120_000);
+    const { controller, cleanup } = createLinkedAbortController(signal, effectiveTimeout);
+    const payload = { model: modelName, messages, stream };
+    if (jsonFormat && !stream) payload.format = 'json';
+
+    try {
+        const res = await fetch(OLLAMA_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+        });
+        cleanup();
+
+        if (!res.ok) {
+            return { text: null, networkDown: false, error: `Ollama HTTP ${res.status}: ${res.statusText}` };
+        }
+
+        if (!stream) {
+            const data = await res.json();
+            const content = data.message?.content ?? null;
+            return content
+                ? { text: content, networkDown: false, error: null }
+                : { text: null, networkDown: false, error: 'Empty response' };
+        }
+
+        let fullText = '';
+        const decoder = new TextDecoder();
+        let buf = '';
+
+        for await (const chunk of res.body) {
+            buf += decoder.decode(chunk, { stream: true });
+            const lines = buf.split('\n');
+            buf = lines.pop();
 
             for (const line of lines) {
                 const trimmed = line.trim();
@@ -188,9 +455,7 @@ export async function callOllamaStream(messages, model = MODELS.REACTIVE, onToke
                     const token = data.message?.content || '';
                     if (token) {
                         fullText += token;
-                        if (onToken) onToken(token);
-                        else Logger.token(token);
-                        bus.emit(AGENT_EVENTS.STREAM_TOKEN, { token });
+                        emitToken(token, onToken);
                     }
                     if (data.done) {
                         bus.emit(AGENT_EVENTS.STREAM_DONE, { totalTokens: fullText.length });
@@ -199,77 +464,361 @@ export async function callOllamaStream(messages, model = MODELS.REACTIVE, onToke
             }
         }
 
-        // Flush remaining buffer
         if (buf.trim()) {
             try {
                 const data = JSON.parse(buf.trim());
                 const token = data.message?.content || '';
                 if (token) {
                     fullText += token;
-                    if (onToken) onToken(token);
-                    else Logger.token(token);
+                    emitToken(token, onToken);
                 }
             } catch {}
         }
 
-        return fullText;
+        return fullText
+            ? { text: fullText, networkDown: false, error: null }
+            : { text: null, networkDown: false, error: 'Empty stream response' };
     } catch (err) {
-        clearTimeout(timer);
-        const cause = err.cause ? ` | ${err.cause.code ?? err.cause.message}` : '';
-        Logger.error(`Ollama Stream [${model}] error: ${err.message}${cause}`);
-        return null;
+        cleanup();
+        if (signal?.aborted) return { text: null, networkDown: false, aborted: true, error: 'Aborted' };
+        if (err?.name === 'AbortError' || /aborted/i.test(String(err?.message || ''))) {
+            return { text: null, networkDown: false, error: `Ollama request timed out after ${effectiveTimeout}ms` };
+        }
+        const cause = err.cause ? ` | ${err.cause.code ?? err.cause.message ?? err.cause}` : '';
+        return { text: null, networkDown: isNetworkFailure(err), error: `${err.message}${cause}` };
     }
 }
 
-// ── Convenience model wrappers ──────────────────────────────────────────────
-export const routerModel   = (msgs, json = true, signal = null) => callOllama(msgs, MODELS.ROUTER,   json, signal);
-export const reactModel    = (msgs, signal = null)              => callOllamaStream(msgs, MODELS.REACTIVE, null, signal);
-export const complexModel  = (msgs, json = true, signal = null) => callOllama(msgs, MODELS.COMPLEX,  json, signal);
-export const verifyModel   = (msgs, signal = null)              => callOllama(msgs, MODELS.VERIFY,   false, signal);
+// ── Fallback Chain Builder & Unified Executor ───────────────────────────────
+/**
+ * Builds an ordered, deduplicated list of { provider, model } candidates
+ * starting from the requested model, followed by role/custom cloud fallbacks
+ * and local Ollama fallbacks.
+ */
+export function buildFallbackCandidates({
+    model = MODELS.REACTIVE,
+    role = null,
+    fallbackModels = [],
+    nvKey = null,
+    localOllamaNames = [],
+} = {}) {
+    const candidates = [];
+    const seen = new Set();
+    const push = (provider, m) => {
+        if (!m) return;
+        const key = `${provider}:${m}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        candidates.push({ provider, model: m, tierIndex: candidates.length });
+    };
 
-// ── NVIDIA NIM Text Generation (for DocumentMode, replaces Ollama complexModel) ─────
-export async function callNvidiaText(messages, nvidiaApiKey, signal = null) {
-    const NVIDIA_NIM_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
-    const NVIDIA_TEXT_MODEL = 'meta/llama-3.1-70b-instruct';
+    const resolvedRole = role || inferRoleFromModel(model);
+    const rolePool = ROLE_FALLBACK_POOLS[resolvedRole] || ROLE_FALLBACK_POOLS.REACTIVE;
+    const isLocalPrimary = !nvKey || String(model).includes(':');
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 180_000);
-    if (signal) {
-        if (signal.aborted) controller.abort();
-        else signal.addEventListener('abort', () => controller.abort());
-    }
-
-    try {
-        const res = await fetch(NVIDIA_NIM_URL, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${nvidiaApiKey}`,
-                'Content-Type': 'application/json',
-                'Accept': 'application/json'
-            },
-            body: JSON.stringify({
-                model: NVIDIA_TEXT_MODEL,
-                messages,
-                temperature: 0.6,
-                top_p: 0.95,
-                max_tokens: 4096,
-                stream: false
-            }),
-            signal: controller.signal
-        });
-        clearTimeout(timer);
-        if (!res.ok) {
-            const errText = await res.text();
-            Logger.error(`NVIDIA NIM [${NVIDIA_TEXT_MODEL}] error ${res.status}: ${errText}`);
-            return null;
+    if (isLocalPrimary) {
+        const localPrimary = localOllamaNames.length > 0
+            ? pickBestInstalledMatch(model, localOllamaNames)
+            : model;
+        push('ollama', localPrimary);
+        for (const fb of fallbackModels) {
+            if (String(fb).includes(':')) push('ollama', fb);
         }
-        const data = await res.json();
-        return data.choices?.[0]?.message?.content ?? null;
-    } catch (err) {
-        clearTimeout(timer);
-        Logger.error(`NVIDIA NIM [${NVIDIA_TEXT_MODEL}] unreachable: ${err.message}`);
-        return null;
+        for (const localName of localOllamaNames) {
+            push('ollama', localName);
+        }
+        if (nvKey) {
+            if (!String(model).includes(':')) push('nvidia', model);
+            for (const fb of fallbackModels) {
+                if (!String(fb).includes(':')) push('nvidia', fb);
+            }
+            if (process.env.NVIDIA_CHAT_MODEL) push('nvidia', process.env.NVIDIA_CHAT_MODEL);
+            for (const m of rolePool) push('nvidia', m);
+        }
+    } else {
+        push('nvidia', model);
+        for (const fb of fallbackModels) {
+            if (!String(fb).includes(':')) push('nvidia', fb);
+        }
+        if (process.env.NVIDIA_CHAT_MODEL) push('nvidia', process.env.NVIDIA_CHAT_MODEL);
+        for (const m of rolePool) push('nvidia', m);
+
+        // Local Ollama fallback if cloud models fail or network is down
+        for (const fb of fallbackModels) {
+            if (String(fb).includes(':')) push('ollama', fb);
+        }
+        if (localOllamaNames.length > 0) {
+            push('ollama', pickBestInstalledMatch(model, localOllamaNames));
+            for (const localName of localOllamaNames) {
+                push('ollama', localName);
+            }
+        }
     }
+
+    const primaryProv = isLocalPrimary ? 'ollama' : 'nvidia';
+    return modelScoreManager.rankCandidates(candidates, resolvedRole, primaryProv);
+}
+
+/**
+ * Executes a model call with automatic multi-model and cross-provider fallback.
+ * Supports both streaming and non-streaming modes, optional JSON validation,
+ * abort signals, and per-provider network-down short-circuiting.
+ *
+ * @param {Array<{role: string, content: string}>} messages
+ * @param {Object} [options]
+ * @param {string} [options.model] - Primary model name (defaults to MODELS.REACTIVE)
+ * @param {string} [options.role] - Role key ('ROUTER' | 'REACTIVE' | 'COMPLEX' | 'VERIFY')
+ * @param {string[]} [options.fallbackModels] - Extra fallback model names
+ * @param {boolean} [options.jsonFormat=false] - Request JSON output format
+ * @param {boolean} [options.validateJson=false] - Retry next fallback if extractJson() returns null
+ * @param {boolean} [options.stream=false] - Stream tokens via onToken and EventBus
+ * @param {Function|null} [options.onToken=null] - Token callback for streaming
+ * @param {AbortSignal|null} [options.signal=null] - Abort signal
+ * @param {number|null} [options.timeoutMs=null] - Per-attempt timeout in ms
+ * @param {Function|null} [options.onFallback=null] - Callback on fallback transition
+ * @returns {Promise<{text: string|null, model: string|null, provider: string|null, fallbackUsed: boolean, attempts: Array}>}
+ */
+export async function executeModelWithFallback(messages, options = {}) {
+    const {
+        model = MODELS.REACTIVE,
+        role = null,
+        fallbackModels = [],
+        jsonFormat = false,
+        validateJson = false,
+        stream = false,
+        onToken = null,
+        signal = null,
+        timeoutMs = null,
+        maxTokens = null,
+        onFallback = null,
+    } = options;
+
+    if (signal?.aborted) {
+        return { text: null, model: null, provider: null, fallbackUsed: false, attempts: [] };
+    }
+
+    const resolvedRole = role || inferRoleFromModel(model);
+    const nvKey = getNvidiaApiKey();
+    const localOllamaList = await getLocalOllamaModels();
+    const localOllamaNames = localOllamaList.map(m => m.name);
+
+    const candidates = buildFallbackCandidates({
+        model,
+        role: resolvedRole,
+        fallbackModels,
+        nvKey,
+        localOllamaNames,
+    });
+
+    const attempts = [];
+    const unreachableProviders = new Set();
+
+    for (let i = 0; i < candidates.length; i++) {
+        if (signal?.aborted) break;
+
+        const candidate = candidates[i];
+        if (unreachableProviders.has(candidate.provider)) {
+            continue;
+        }
+
+        const attemptStart = Date.now();
+        let res;
+        if (candidate.provider === 'nvidia') {
+            res = await invokeNvidiaOnce(messages, nvKey, candidate.model, {
+                stream,
+                onToken,
+                signal,
+                timeoutMs,
+                maxTokens,
+                role: resolvedRole,
+            });
+            // If SSE streaming failed with no output, try non-streaming on the same cloud model
+            if (stream && !res.text && !res.aborted && !res.networkDown) {
+                const textRes = await invokeNvidiaOnce(messages, nvKey, candidate.model, {
+                    stream: false,
+                    signal,
+                    timeoutMs,
+                    maxTokens,
+                    role: resolvedRole,
+                });
+                if (textRes.text) {
+                    emitChunkedStream(textRes.text, onToken);
+                    res = textRes;
+                }
+            }
+        } else {
+            res = await invokeOllamaOnce(messages, candidate.model, {
+                jsonFormat,
+                stream,
+                onToken,
+                signal,
+                timeoutMs,
+            });
+        }
+
+        const latencyMs = Date.now() - attemptStart;
+        if (res.aborted) break;
+
+        if (res.text && jsonFormat && validateJson && !extractJson(res.text)) {
+            res = { text: null, networkDown: false, error: 'Invalid JSON output' };
+        }
+
+        attempts.push({
+            provider: candidate.provider,
+            model: candidate.model,
+            success: Boolean(res.text),
+            latencyMs,
+            error: res.error,
+        });
+
+        const origTierIndex = candidate.tierIndex ?? i;
+
+        if (res.text) {
+            modelScoreManager.recordSuccess(candidate.provider, resolvedRole, candidate.model, latencyMs, origTierIndex);
+            const fallbackUsed = i > 0 || candidate.model !== model;
+            return {
+                text: res.text,
+                model: candidate.model,
+                provider: candidate.provider,
+                fallbackUsed,
+                attempts,
+            };
+        }
+
+        modelScoreManager.recordFailure(
+            candidate.provider,
+            resolvedRole,
+            candidate.model,
+            res.error,
+            { aborted: res.aborted, networkDown: res.networkDown },
+            origTierIndex
+        );
+
+        if (res.networkDown) {
+            unreachableProviders.add(candidate.provider);
+        }
+
+        const nextCandidate = candidates.slice(i + 1).find(c => !unreachableProviders.has(c.provider));
+        if (nextCandidate) {
+            Logger.warn(
+                `[Model Fallback] ${candidate.model} (${candidate.provider}) failed (${res.error}) → trying ${nextCandidate.model} (${nextCandidate.provider})`
+            );
+            if (onFallback) {
+                onFallback({
+                    fromModel: candidate.model,
+                    fromProvider: candidate.provider,
+                    toModel: nextCandidate.model,
+                    toProvider: nextCandidate.provider,
+                    reason: res.error,
+                });
+            }
+        } else {
+            Logger.error(`[Model Fallback] All candidates exhausted. Last error [${candidate.model}]: ${res.error}`);
+        }
+    }
+
+    return { text: null, model: null, provider: null, fallbackUsed: attempts.length > 1, attempts };
+}
+
+// ── Non-streaming & Streaming calls (backed by executeModelWithFallback) ────
+export async function callOllama(messages, model = MODELS.REACTIVE, jsonFormat = false, signal = null, options = {}) {
+    const { text } = await executeModelWithFallback(messages, {
+        model,
+        jsonFormat,
+        stream: false,
+        signal,
+        ...options,
+    });
+    return text;
+}
+
+export async function callOllamaStream(messages, model = MODELS.REACTIVE, onToken = null, signal = null, options = {}) {
+    const { text } = await executeModelWithFallback(messages, {
+        model,
+        stream: true,
+        onToken,
+        signal,
+        ...options,
+    });
+    return text;
+}
+
+// ── Convenience model wrappers ──────────────────────────────────────────────
+export const routerModel   = (msgs, json = true, signal = null) => callOllama(msgs, MODELS.ROUTER,   json, signal, { role: 'ROUTER', validateJson: json, maxTokens: json ? 512 : 1024, timeoutMs: 8_000 });
+export const reactModel    = (msgs, signal = null)              => callOllamaStream(msgs, MODELS.REACTIVE, null, signal, { role: 'REACTIVE' });
+export const complexModel  = (msgs, json = true, signal = null) => callOllama(msgs, MODELS.COMPLEX,  json, signal, { role: 'COMPLEX' });
+export const verifyModel   = (msgs, signal = null)              => callOllama(msgs, MODELS.VERIFY,   false, signal, { role: 'VERIFY' });
+
+// ── NVIDIA NIM Text Generation (tries requested model first, then verified fast pool) ─
+export async function callNvidiaText(messages, nvidiaApiKey = null, signal = null, preferredModel = null) {
+    const key = nvidiaApiKey || getNvidiaApiKey();
+    if (!key) return null;
+
+    const basePool = [
+        process.env.NVIDIA_CHAT_MODEL,
+        'poolside/laguna-xs-2.1',
+        'nvidia/nemotron-3.5-lightning-30b-a3b',
+        'qwen/qwen4-35b-a3b',
+        'nvidia/nemotron-3-ultra-550b-a55b',
+    ].filter(Boolean);
+
+    const rawModels = preferredModel && !String(preferredModel).includes(':')
+        ? [preferredModel, ...basePool.filter(m => m !== preferredModel)]
+        : basePool;
+    const modelsToTry = modelScoreManager
+        .rankCandidates(rawModels.map(m => ({ provider: 'nvidia', model: m })), 'REACTIVE', 'nvidia')
+        .map(c => c.model);
+
+    for (let i = 0; i < modelsToTry.length; i++) {
+        const modelName = modelsToTry[i];
+        if (signal?.aborted) return null;
+        const start = Date.now();
+        const res = await invokeNvidiaOnce(messages, key, modelName, { stream: false, signal });
+        if (res.text) {
+            modelScoreManager.recordSuccess('nvidia', 'REACTIVE', modelName, Date.now() - start, i);
+            return res.text;
+        }
+        modelScoreManager.recordFailure('nvidia', 'REACTIVE', modelName, res.error, { aborted: res.aborted, networkDown: res.networkDown }, i);
+        if (res.error) Logger.warn(`NVIDIA NIM [${modelName}] failed: ${res.error}`);
+        if (res.networkDown) break;
+    }
+    return null;
+}
+
+// ── NVIDIA NIM Real SSE Streaming ───────────────────────────────────────────
+export async function callNvidiaStream(messages, nvidiaApiKey = null, preferredModel = null, onToken = null, signal = null) {
+    const key = nvidiaApiKey || getNvidiaApiKey();
+    if (!key) return null;
+
+    const basePool = [
+        process.env.NVIDIA_CHAT_MODEL,
+        'nvidia/nemotron-3.5-lightning-30b-a3b',
+        'poolside/laguna-xs-2.1',
+        'qwen/qwen4-35b-a3b',
+        'nvidia/nemotron-3-ultra-550b-a55b',
+    ].filter(Boolean);
+
+    const rawModels = preferredModel && !String(preferredModel).includes(':')
+        ? [preferredModel, ...basePool.filter(m => m !== preferredModel)]
+        : basePool;
+    const modelsToTry = modelScoreManager
+        .rankCandidates(rawModels.map(m => ({ provider: 'nvidia', model: m })), 'REACTIVE', 'nvidia')
+        .map(c => c.model);
+
+    for (let i = 0; i < modelsToTry.length; i++) {
+        const modelName = modelsToTry[i];
+        if (signal?.aborted) return null;
+        const start = Date.now();
+        const res = await invokeNvidiaOnce(messages, key, modelName, { stream: true, onToken, signal });
+        if (res.text) {
+            modelScoreManager.recordSuccess('nvidia', 'REACTIVE', modelName, Date.now() - start, i);
+            return res.text;
+        }
+        modelScoreManager.recordFailure('nvidia', 'REACTIVE', modelName, res.error, { aborted: res.aborted, networkDown: res.networkDown }, i);
+        if (res.error) Logger.warn(`NVIDIA NIM Stream [${modelName}] failed: ${res.error}`);
+        if (res.networkDown) break;
+    }
+    return null;
 }
 
 
@@ -278,7 +827,7 @@ export class OutputLayer {
     get name() { return 'OutputLayer'; }
 
     async process(ctx) {
-        if (!ctx.finalOutput) return;
+        const output = ctx.finalOutput || (ctx.error ? `[Error]: ${ctx.error}` : 'Task completed.');
 
         Logger.nl();
         Logger.divider('─', 62);
@@ -288,14 +837,14 @@ export class OutputLayer {
 
         // The output was already streamed token-by-token during reactive mode.
         // For complex/terminal modes, display the final result now.
-        if (ctx.routeDecision?.mode !== 'reactive') {
-            console.log(`\x1b[93m${ctx.finalOutput}\x1b[0m`);
+        if (ctx.routeDecision?.mode !== 'reactive' && output) {
+            console.log(`\x1b[93m${output}\x1b[0m`);
         }
 
         Logger.nl();
         Logger.divider('─', 62);
 
-        bus.emit(AGENT_EVENTS.OUTPUT_READY, { output: ctx.finalOutput });
+        bus.emit(AGENT_EVENTS.OUTPUT_READY, { output });
     }
 }
 

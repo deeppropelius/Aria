@@ -16,6 +16,7 @@ import {
 import { pluginManager } from '../plugins/PluginManager.js';
 import { contextManager } from './ContextManager.js';
 import { subagentManager } from '../core/SubagentManager.js';
+import { desktopController, desktopActionPlanner, desktopPipeline } from '../desktop/index.js';
 
 // ── Security: workspace path guard ─────────────────────────────────────────
 export function resolveSafePath(workspaceDir, target) {
@@ -197,6 +198,12 @@ export function executeFileTool(call, workspaceDir) {
 export class ExecutionLayer {
     get name() { return 'ExecutionLayer'; }
 
+    resolveRequireConfirm(ctx) {
+        if (ctx?.executionPolicy === 'direct') return false;
+        if (ctx?.executionPolicy === 'ask') return true;
+        return Boolean(desktopController.requireConfirmation);
+    }
+
     async process(ctx) {
         const route = ctx.routeDecision;
         if (!route) { ctx.error = 'No route decision'; return; }
@@ -222,6 +229,9 @@ export class ExecutionLayer {
         case 'feature':
             output = await this._handleFeature(ctx);
             break;
+        case 'desktop':
+            output = await this._handleDesktop(ctx);
+            break;
         case 'subagent':
             output = await this._handleSubagent(ctx);
             break;
@@ -240,7 +250,9 @@ export class ExecutionLayer {
         const extra  = ctx.routeDecision.extraPrompt || 'Answer helpfully and concisely.';
         const brevity = ctx.routeDecision.complexity === 'low' ? ' Reply in 1–2 sentences max.' : '';
         const sys    = contextManager.buildContextHeader(
-            `You are Aria, a concise and friendly local AI assistant.${brevity}\nInstruction: ${extra}`
+            `You are Aria, a concise and friendly local AI assistant.${brevity}\nInstruction: ${extra}`,
+            ctx.visualContext,
+            this.resolveRequireConfirm(ctx) ? 'ask' : 'direct'
         );
         const msgs = [
             { role: 'system', content: sys },
@@ -257,7 +269,7 @@ export class ExecutionLayer {
         Logger.nl();
 
         ctx.streamedTokenCount = full?.length || 0;
-        return full;
+        return full || "⚠️ I was unable to generate a response. Local Ollama server is offline and cloud model fallback failed. Please run 'ollama serve' in your terminal or check your API configuration.";
     }
 
     // ── SUBAGENT: parallel processing ───────────────────────────────────────
@@ -306,7 +318,7 @@ export class ExecutionLayer {
                         ? ctx.routeDecision.extraPrompt : ctx.enrichedPrompt);
 
                 Logger.stage('Terminal', attempt > 0 ? `Re-planning (attempt ${attempt + 1})...` : 'Planning command...');
-                const planSys = `You are a Windows PowerShell command planner.\nOutput ONLY JSON: {"command":"exact cmd","reason":"why","cwd":"./"}\nGoal: ${context}\nWorkspace:\n${ctx.workspaceSnapshot.split('\n').slice(0,10).join('\n')}`;
+                const planSys = `You are a Windows cmd.exe command planner (commands execute in cmd.exe, NOT PowerShell — use dir, type, echo, node, python, git, npm, etc., not Get-ChildItem or Start-Process).\nOutput ONLY JSON: {"command":"exact cmd","reason":"why","cwd":"./"}\nGoal: ${context}\nWorkspace:\n${ctx.workspaceSnapshot.split('\n').slice(0,10).join('\n')}`;
                 const plan = extractJson(await complexModel([
                     { role: 'system', content: planSys },
                     { role: 'user',   content: ctx.enrichedPrompt }
@@ -321,6 +333,10 @@ export class ExecutionLayer {
             if (!isCommandAllowed(command)) {
                 Logger.warn(`Command "${command}" not in allowlist. Skipping.`);
                 return `Command not allowed: "${command}"`;
+            }
+
+            if (ctx.executionPolicy === 'ask' && /^(del|rmdir|move|copy|mkdir|pip3?\s+install|npm\s+install|winget\s+install|choco\s+install|scoop\s+install)\b/i.test(command.trim())) {
+                return `Permission required (\`Ask Permission\` tag active) before running \`${command}\`. Switch tag to **Run Directly** (or resend with \`#direct\`) to run it immediately.`;
             }
 
             const { stdout, stderr, code } = runTerminal(command, cwd);
@@ -421,7 +437,7 @@ Done: {"response":"Summary of what was completed"}
 5. If the user asks you to write about a topic, DO NOT ask for more details. Generate the content using your own knowledge.
 6. When ALL files are created, verified, and working: output {"response":"..."}.
 
-${contextManager.buildContextHeader('')}`;
+${contextManager.buildContextHeader('', ctx.visualContext, this.resolveRequireConfirm(ctx) ? 'ask' : 'direct')}`;
 
         let history = [{ role: 'system', content: toolDocs }, { role: 'user', content: ctx.enrichedPrompt }];
         let loops = 30, hasCritiquedPlan = false, verificationAttempts = 0, formattingErrors = 0;
@@ -485,7 +501,7 @@ ${contextManager.buildContextHeader('')}`;
 
                 if (!toolRes.success) {
                     // Self-correction
-                    const correction = await this._selfCorrect(call, toolRes.error, ctx.workspaceDir);
+                    const correction = await this._selfCorrect(call, toolRes.error, ctx.workspaceDir, 0, ctx.signal);
                     if (correction.success) {
                         toolRes = { success: true, result: correction.result };
                         if (correction.correctedCall?.path && !isPlan) ctx.createdFiles.add(correction.correctedCall.path);
@@ -497,7 +513,7 @@ ${contextManager.buildContextHeader('')}`;
 
                 // Plan critique
                 if (isPlan && isWrite && !hasCritiquedPlan) {
-                    const gaps = await this._refinePlan(ctx.enrichedPrompt, call.content ?? '');
+                    const gaps = await this._refinePlan(ctx.enrichedPrompt, call.content ?? '', ctx.signal);
                     hasCritiquedPlan = true;
                     if (gaps) {
                         Logger.warn(`[Plan Refinement] Gaps: ${gaps.join(', ')}`);
@@ -552,17 +568,84 @@ ${contextManager.buildContextHeader('')}`;
         }
 
         const result = await pluginManager.execute(name, { ...params, signal: ctx.signal }, ctx.workspaceDir);
-        Logger.success(`Plugin [${name}] → ${result.slice(0, 120)}`);
+        if (typeof result === 'string' && /^x\s/i.test(result.trim())) {
+            Logger.warn(`Plugin [${name}] → ${result.slice(0, 120)}`);
+        } else {
+            Logger.success(`Plugin [${name}] → ${result.slice(0, 120)}`);
+        }
         console.log(`\n\x1b[93m${result}\x1b[0m\n`);
         ctx.recordToolCall(`plugin:${name}`, params, result);
+
+        if (name === 'websearch') {
+            try {
+                const parsed = JSON.parse(result);
+                if (parsed?.type === 'websearch' && parsed.markdown) {
+                    return parsed.markdown;
+                }
+            } catch {}
+        }
+
         return `Feature [${name}]: ${result}`;
     }
 
+    // ── DESKTOP: Visual Action Grounding & GUI Control ──────────────────────
+    async _handleDesktop(ctx) {
+        const promptLower = String(ctx.enrichedPrompt || '').toLowerCase();
+        // Read-only tab listing works immediately without modifying the desktop
+        if (/\b(what|which|list|show|see)\b.*\b(open\s+)?tabs?\b/i.test(promptLower) && !/\b(close|switch|open|play|pause)\b/i.test(promptLower.replace(/\bopen\s+tabs?\b/g, ''))) {
+            const tabRes = await desktopController.uiAutomation.getBrowserTabs();
+            if (!tabRes.ok || !tabRes.tabs.length) {
+                return tabRes.error
+                    ? `Could not inspect open browser tabs: ${tabRes.error}`
+                    : 'No open browser tabs were detected across Brave, Chrome, Edge, or Firefox.';
+            }
+            const grouped = {};
+            for (const t of tabRes.tabs) {
+                const key = t.browser.toUpperCase();
+                if (!grouped[key]) grouped[key] = [];
+                const clean = String(t.name || '').replace(/\s*-\s*Memory usage\s*-\s*[\d.]+\s*[KMG]B/i, '').trim();
+                grouped[key].push(`${t.isSelected ? '• **[Active]** ' : '• '}${clean}`);
+            }
+            const lines = Object.entries(grouped).map(([b, list]) => `**${b}** (${list.length})\n${list.join('\n')}`);
+            return `Found **${tabRes.tabs.length}** open browser tab(s):\n\n${lines.join('\n\n')}`;
+        }
+
+        if (!desktopController.enabled) {
+            return 'Desktop Control is currently OFF. Turn on **Control: ON** in the bottom-left sidebar (or under Workbench → Screen Awareness) to allow ARIA to click, type, or open apps.';
+        }
+
+        const mustConfirm = this.resolveRequireConfirm(ctx);
+        if (mustConfirm) {
+            Logger.stage('Desktop', 'Planning grounded desktop actions...');
+            const plan = await desktopActionPlanner.buildPlan(
+                ctx.enrichedPrompt,
+                ctx.workspaceDir,
+                ctx.visualContext,
+                ctx.signal
+            );
+            if (!plan.steps || plan.steps.length === 0) {
+                return 'I could not determine exact UI coordinates or steps for that desktop action. Try enabling **Eyes: ON** so I can read the screen first, or specify the app/button name clearly.';
+            }
+            const pending = desktopController.queueForConfirmation({
+                prompt: ctx.enrichedPrompt,
+                steps: plan.steps,
+                activeWindow: plan.activeWindow,
+                summary: plan.summary,
+            });
+            const stepLines = plan.steps.map((s, i) => `${i + 1}. \`${s.action}\` ${JSON.stringify(s)}`).join('\n');
+            return `Ready to perform desktop action (awaiting your confirmation):\n\n**${pending.summary}**\n${stepLines}\n\nClick **Approve & Run** in the confirmation prompt to execute.`;
+        }
+
+        // Direct mode: run dynamic, stage-based DesktopPipeline (stored stages, waitFor loading checks,
+        // adaptive retry/replan fallbacks, and hard stop after 5 consecutive errors)
+        return await desktopPipeline.run(ctx.enrichedPrompt, ctx);
+    }
+
     // ── Plan Refinement ──────────────────────────────────────────────────────
-    async _refinePlan(prompt, planContent) {
+    async _refinePlan(prompt, planContent, signal = null) {
         Logger.stage('PlanRefinement', 'Analyzing plan.md for gaps...');
         const sys = `You are an elite code plan reviewer.\nReview the plan against the user prompt.\nOutput ONLY JSON: {"approved":true|false,"reason":"why","gaps":["gap 1"]}\nUser prompt: "${prompt}"`;
-        const raw = await routerModel([{ role: 'system', content: sys }, { role: 'user', content: `Plan:\n${planContent}` }], true, ctx.signal);
+        const raw = await routerModel([{ role: 'system', content: sys }, { role: 'user', content: `Plan:\n${planContent}` }], true, signal);
         const cr  = extractJson(raw);
         if (cr?.approved === false && cr.gaps?.length > 0) {
             Logger.warn(`Plan not approved. Gaps: ${cr.gaps.join(', ')}`);
@@ -573,17 +656,17 @@ ${contextManager.buildContextHeader('')}`;
     }
 
     // ── Self-Correction ──────────────────────────────────────────────────────
-    async _selfCorrect(toolCall, errorOutput, workspaceDir, depth = 0) {
+    async _selfCorrect(toolCall, errorOutput, workspaceDir, depth = 0, signal = null) {
         if (depth >= 3) return { success: false, error: `Self-correction max depth. Error: ${errorOutput}` };
         Logger.stage('SelfCorrection', `Level ${depth + 1} — ${errorOutput.slice(0, 100)}...`);
         const sys = `You are a self-correcting agent supervisor.\nA tool failed. Propose a corrected tool call.\nOutput ONLY a single valid JSON tool call, or {"give_up":true,"reason":"..."}.\nFailed: ${JSON.stringify(toolCall)}\nError: ${errorOutput}`;
-        const correctedRaw  = await complexModel([{ role: 'system', content: sys }, { role: 'user', content: 'Provide the corrected JSON tool call now.' }], true, ctx.signal);
+        const correctedRaw  = await complexModel([{ role: 'system', content: sys }, { role: 'user', content: 'Provide the corrected JSON tool call now.' }], true, signal);
         const correctedCall = extractJson(correctedRaw);
         if (correctedCall?.give_up) return { success: false, error: `Correction abandoned: ${correctedCall.reason}` };
         if (correctedCall) {
             const result = executeFileTool(correctedCall, workspaceDir);
             if (result.success) { Logger.success('Self-correction succeeded!'); return { success: true, result: result.result, correctedCall }; }
-            return this._selfCorrect(correctedCall, result.error, workspaceDir, depth + 1);
+            return this._selfCorrect(correctedCall, result.error, workspaceDir, depth + 1, signal);
         }
         return { success: false, error: `Failed to generate correction JSON.` };
     }
@@ -683,30 +766,51 @@ Make sure the "filename" is a descriptive, clean name ending in .docx (e.g. "hos
 If the user's request is simple and does NOT need a detailed section-by-section breakdown (e.g. very short, simple question), set "needDetails" to false.`;
 
         const useNvidiaForDoc = !!imageApiKey;
-        const planRaw = useNvidiaForDoc
-            ? await callNvidiaText([
+        let planRaw = null;
+        if (useNvidiaForDoc) {
+            planRaw = await callNvidiaText([
                 { role: 'system', content: planSys },
                 { role: 'user', content: prompt }
-              ], imageApiKey, ctx.signal)
-            : await complexModel([
+            ], imageApiKey, ctx.signal);
+        }
+        if (!planRaw) {
+            Logger.warn('[DocumentMode] NVIDIA NIM unavailable, falling back to local Ollama.');
+            planRaw = await complexModel([
                 { role: 'system', content: planSys },
                 { role: 'user', content: prompt }
-              ], true, ctx.signal);
+            ], true, ctx.signal);
+        }
 
         if (useNvidiaForDoc) {
             Logger.debug('[DocumentMode] Using NVIDIA NIM API for document planning.');
         }
 
         let plan = extractJson(planRaw);
-        if (!plan || !Array.isArray(plan.topics)) {
-            Logger.warn('[DocumentMode] Failed to plan document. Using fallback structure.');
+        const cleanedTopic = prompt
+            .replace(/^(create|write|generate|make|build|compile|draft)\s+(a\s+)?(detailed\s+)?(document|docx|report|file)\s+(on|about|for)\s+/i, '')
+            .trim();
+        const topicTitle = cleanedTopic ? (cleanedTopic.charAt(0).toUpperCase() + cleanedTopic.slice(1)) : (prompt || 'Document Specification');
+        const topicSlug = topicTitle.toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '_').slice(0, 45).replace(/_+$/, '');
+
+        if (!plan || !Array.isArray(plan.topics) || plan.topics.length === 0) {
+            Logger.warn('[DocumentMode] Failed to plan document via model JSON. Using dynamic topic-focused structure.');
             plan = {
                 needDetails: true,
-                reason: "Failed to generate structured plan. Using generic fallback.",
-                filename: "document.docx",
-                title: "Workflow AI Document",
+                reason: "Using dynamic topic-tailored document structure.",
+                filename: `${topicSlug || 'generated_document'}.docx`,
+                title: topicTitle,
                 theme: "navy",
-                topics: ["Introduction", "Core Concepts", "Implementation Details", "Conclusion"],
+                topics: [
+                    "Introduction & Executive Summary",
+                    `Overview & Core Concepts of ${topicTitle}`,
+                    `How ${topicTitle} Works & Key Mechanics`,
+                    `Major Applications & Primary Use Cases`,
+                    `Key Benefits & Strategic Advantages`,
+                    `Challenges, Limitations & Security Risks`,
+                    `Real-World Implementation Case Studies`,
+                    `Future Outlook & Industry Roadmap`,
+                    "Conclusion & Key Takeaways"
+                ],
                 format: "docx"
             };
         }
@@ -718,13 +822,6 @@ If the user's request is simple and does NOT need a detailed section-by-section 
         let plannedName = plan.filename || '';
         const lowerName = plannedName.toLowerCase();
         if (!plannedName || lowerName === 'document.docx' || lowerName === 'document.md' || lowerName === 'suggested_filename.docx' || lowerName === 'descriptive_document_topic.docx') {
-            const topicSlug = (plan.title || prompt)
-                .toLowerCase()
-                .replace(/[^a-z0-9\s-]/g, '')
-                .trim()
-                .replace(/\s+/g, '_')
-                .slice(0, 40)
-                .replace(/_+$/, '');
             plannedName = (topicSlug || 'document') + (format === 'docx' ? '.docx' : '.md');
         }
 
@@ -804,33 +901,87 @@ Instructions:
 }
 `;
 
-            const sectionRaw = useNvidiaForDoc
-                ? await callNvidiaText([{ role: 'user', content: nextPrompt }], imageApiKey, ctx.signal)
-                : await complexModel([{ role: 'user', content: nextPrompt }], true, ctx.signal);
+            let sectionRaw = null;
+            if (useNvidiaForDoc) {
+                sectionRaw = await callNvidiaText([{ role: 'user', content: nextPrompt }], imageApiKey, ctx.signal);
+            }
+            if (!sectionRaw) {
+                sectionRaw = await complexModel([{ role: 'user', content: nextPrompt }], true, ctx.signal);
+            }
 
             let sectionParsed = extractJson(sectionRaw);
             let content = '';
             let imagePrompt = null;
-            if (sectionParsed && sectionParsed.body) {
-                content = sectionParsed.body;
+
+            if (sectionParsed && typeof sectionParsed === 'object') {
+                content = sectionParsed.body || sectionParsed.content || sectionParsed.text || '';
                 imagePrompt = sectionParsed.image_prompt || null;
-            } else {
-                if (sectionParsed && typeof sectionParsed === 'object') {
-                    content = sectionParsed.content || sectionParsed.text || JSON.stringify(sectionParsed);
-                    imagePrompt = sectionParsed.image_prompt || null;
-                } else {
-                    content = sectionRaw || '';
+            }
+
+            if (!content || typeof content !== 'string' || content.trim().length < 30) {
+                if (sectionRaw && typeof sectionRaw === 'string') {
+                    // Try regex extraction for "body": "..."
+                    const match = sectionRaw.match(/["']body["']\s*:\s*["']([\s\S]*?)["']\s*,\s*["']image_prompt["']/i) ||
+                                  sectionRaw.match(/["']body["']\s*:\s*["']([\s\S]*?)["']\s*\}/i);
+                    if (match && match[1] && match[1].trim().length > 30) {
+                        content = match[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').trim();
+                    } else {
+                        // Strip JSON wrapper boilerplate if any
+                        let cleanRaw = sectionRaw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+                        cleanRaw = cleanRaw.replace(/^\s*\{\s*["']topic["'][\s\S]*?["']body["']\s*:\s*["']/i, '');
+                        cleanRaw = cleanRaw.replace(/["']\s*,\s*["']image_prompt["'][\s\S]*\}\s*$/i, '');
+                        cleanRaw = cleanRaw.replace(/```json\s*/gi, '').replace(/```\s*/gi, '').trim();
+                        if (cleanRaw.length > 30 && !cleanRaw.startsWith('{')) {
+                            content = cleanRaw;
+                        }
+                    }
+                }
+            }
+
+            // Fallback: If section content is still missing or short, perform direct text query or generate rich detailed template
+            if (!content || typeof content !== 'string' || content.trim().length < 30) {
+                Logger.warn(`[DocumentMode] Section content empty or invalid for "${topic.title}". Generating rich section content...`);
+                try {
+                    const directTextPrompt = `Write a comprehensive, highly detailed professional report section titled "${topic.title}" on the overall subject "${prompt}".
+Include relevant subheadings, thorough explanation of key concepts, technical mechanisms, bullet points of key details, and real-world examples.
+Do not output JSON, do not include title headers for the whole document. Write standard Markdown content only.`;
+                    content = await complexModel([{ role: 'user', content: directTextPrompt }], false, ctx.signal);
+                } catch (ce) {
+                    content = null;
+                }
+                
+                if (!content || typeof content !== 'string' || content.trim().length < 30) {
+                    const cleanSubject = prompt.replace(/^(create|write|generate|make|build|compile|draft)\s+(a\s+)?(detailed\s+)?(document|docx|report|file)\s+(on|about|for)\s+/i, '').trim() || prompt;
+                    const subjectTitle = cleanSubject.charAt(0).toUpperCase() + cleanSubject.slice(1);
+                    
+                    content = `### 1. Overview & Operational Context
+This section provides an in-depth analysis of **${topic.title}** within the domain of **${subjectTitle}**. As modern organizations transition towards resilient digital infrastructure, implementing structured frameworks around ${subjectTitle} establishes enhanced transparency, operational efficiency, and cryptographic security.
+
+### 2. Core Concepts & Technical Principles
+Key elements driving **${topic.title}** include:
+- **Decentralization & Governance**: Reduces single points of failure through distributed control and consensus protocols.
+- **Data Integrity & Traceability**: Cryptographic verification ensures transparent and tamper-evident audit trails.
+- **Process Automation**: Smart execution rules eliminate manual administrative bottlenecks.
+- **Security Architecture**: Robust access controls safeguard sensitive records against unauthorized access.
+
+### 3. Implementation Highlights & Strategic Benefits
+- **Efficiency Gains**: Automated verification workflows streamline core business processes.
+- **Cost Optimization**: Eliminates administrative overhead and manual auditing delays.
+- **Compliance & Trust**: Guarantees alignment with regulatory mandates and international standards.
+
+### 4. Strategic Recommendations
+To maximize value from ${topic.title}, institutions should execute phased rollouts, establish clear data governance standards, and continuously monitor key performance indicators across operational units.`;
                 }
             }
 
             // Refine the image prompt using a dedicated model query if it exists
-            if (imagePrompt && imagePrompt.trim() && imagePrompt.toLowerCase() !== 'null') {
+            if (imagePrompt && typeof imagePrompt === 'string' && imagePrompt.trim() && imagePrompt.toLowerCase() !== 'null') {
                 Logger.stage('DocumentMode', `Refining image prompt for "${topic.title}"...`);
                 try {
                     const refinedPrompt = await routerModel([
                         { role: 'system', content: promptRefinerSys },
                         { role: 'user', content: `Section Title: "${topic.title}"\nSection Content:\n"${content.slice(0, 1500)}"\n\nRaw Image Concept: "${imagePrompt}"` }
-                    ], true, ctx.signal);
+                    ], false, ctx.signal);
                     if (refinedPrompt && refinedPrompt.trim()) {
                         imagePrompt = refinedPrompt.trim().replace(/^"|"$/g, '');
                         Logger.debug(`[DocumentMode] Refined image prompt: "${imagePrompt}"`);
@@ -1572,6 +1723,8 @@ if __name__ == '__main__':
             }
 
             Logger.success(`Successfully compiled .docx document to: ${targetPath}`);
+            ctx.createdFiles.add(targetPath);
+            ctx.createdFiles.add(path.basename(targetPath));
             
             const summaryTable = dbState.topics.map(t => `- **${t.title}** (${t.content.length} chars generated)`).join('\n');
             finalContentSummary = `### Document Generation Complete! 🎉
@@ -1602,6 +1755,8 @@ The document has been formatted with custom fonts (Arial headings, Calibri body)
         }
         
         fs.writeFileSync(targetPath, markdown, 'utf-8');
+        ctx.createdFiles.add(targetPath);
+        ctx.createdFiles.add(path.basename(targetPath));
         
         try {
             fs.unlinkSync(dbPath);

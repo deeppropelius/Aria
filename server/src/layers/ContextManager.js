@@ -31,10 +31,12 @@ const DEFAULT_PROFILE = {
     preferences: { theme: 'dark' },
     known_facts: [],
     agent_models: {
-        ROUTER:   'llama3.2:1b',
-        REACTIVE: 'llama3:latest',
-        COMPLEX:  'qwen2.5-coder:7b',
-        VERIFY:   'codellama:latest'
+        ROUTER:   'poolside/laguna-xs-2.1',
+        REACTIVE: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+        COMPLEX:  'qwen/qwen4-35b-a3b',
+        VERIFY:   'bigcode/starcoder2-15b',
+        VISION:   'nvidia/nemotron-3.5-super-vl-120b-a12b',
+        EMBED:    'nvidia/nemotron-3.5-embed-1b'
     }
 };
 
@@ -258,16 +260,41 @@ export class ContextManager {
         return `Time & Date in India: ${dt}\nCurrent Season in India: ${season}`;
     }
 
-    buildContextHeader(base = '') {
+    buildContextHeader(base = '', visualContext = null, executionPolicy = null) {
         let h = base ? base + '\n\n' : '';
         h += `[India Time & Season Context]:\n${this.getIndiaContext()}\n\n`;
+        if (executionPolicy === 'direct' || executionPolicy === 'ask') {
+            const policyDesc = executionPolicy === 'direct'
+                ? 'RUN_DIRECTLY — Execute approved actions immediately without asking permission first (unless high-risk or destructive).'
+                : 'ASK_PERMISSION — Plan actions clearly and wait for explicit user permission before making system/GUI/mutating changes.';
+            h += `[Task Permission Tag]: ${policyDesc}\n\n`;
+        }
         if (this._profile && Object.keys(this._profile).length > 0) {
+            const cleanFacts = (this._profile.known_facts || [])
+                .map(f => (typeof f === 'string' ? f : f?.text))
+                .filter(Boolean)
+                .slice(-15);
             h += `[User Profile]: ${JSON.stringify({
-                name: this._profile.user_name,
-                os: this._profile.operating_system,
-                langs: this._profile.preferred_programming_languages,
-                prefs: this._profile.preferences
+                name: this._profile.user_name || '(not set yet)',
+                os: this._profile.operating_system || 'Windows',
+                langs: this._profile.preferred_programming_languages || [],
+                prefs: this._profile.preferences || {},
+                known_facts: cleanFacts
             })}\n`;
+        }
+        if (visualContext) {
+            const win = visualContext.activeWindow;
+            const ocrTxt = visualContext.ocr?.text ? visualContext.ocr.text.slice(0, 1500) : '';
+            const vDesc = visualContext.vision?.description || '';
+            const vErrs = Array.isArray(visualContext.vision?.errorsVisible) ? visualContext.vision.errorsVisible : [];
+            h += `\n[Screen Awareness / Visual Context]:\n`;
+            if (win) h += `Active Window: ${win.application || 'unknown'} — "${win.title || ''}"\n`;
+            if (visualContext.screenshot) {
+                h += `Screenshot: ${visualContext.screenshot.id} (${visualContext.screenshot.width}x${visualContext.screenshot.height})\n`;
+            }
+            if (vDesc) h += `Visual Summary: ${vDesc}\n`;
+            if (vErrs.length) h += `Visible Errors: ${vErrs.join('; ')}\n`;
+            if (ocrTxt) h += `OCR Screen Text Excerpt:\n${ocrTxt}\n`;
         }
         if (this._history.length > 0) {
             const recent = this._history.slice(-6).map(m => `${m.role}: ${m.content}`).join('\n');
@@ -285,14 +312,15 @@ export class ContextManager {
         ctx.relevantHistory = this.getRelevantHistory(ctx.enrichedPrompt);
         ctx.workspaceSnapshot = this.getWorkspaceSnapshot(ctx.workspaceDir);
         ctx.indiaContext = this.getIndiaContext();
-        ctx.contextHeader = this.buildContextHeader();
+        ctx.contextHeader = this.buildContextHeader('', ctx.visualContext, ctx.executionPolicy);
 
         bus.emit(AGENT_EVENTS.CONTEXT_BUILT, {
             historySize: this._history.length,
-            relevantSize: ctx.relevantHistory.length
+            relevantSize: ctx.relevantHistory.length,
+            hasVisualContext: !!ctx.visualContext
         });
 
-        Logger.debug(`ContextManager: ${this._history.length} messages, ${ctx.relevantHistory.length} relevant selected`);
+        Logger.debug(`ContextManager: ${this._history.length} messages, ${ctx.relevantHistory.length} relevant selected, visual=${!!ctx.visualContext}`);
     }
 }
 

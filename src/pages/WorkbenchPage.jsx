@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Database, Play, Activity, FileText, X } from 'lucide-react';
+import { Database, Blocks, Activity, ScrollText, X, Eye } from 'lucide-react';
 import MemoryConsoleTab from '../components/MemoryConsoleTab';
 import PluginWorkbenchTab from '../components/PluginWorkbenchTab';
 import TelemetryTab from '../components/TelemetryTab';
 import LiveLogsTab from '../components/LiveLogsTab';
+import ScreenAwarenessTab from '../components/ScreenAwarenessTab';
 
-function WorkbenchPage({ pipelineState, connected, workspaceDir, profile, logs, wsRef, installedModels }) {
+function WorkbenchPage({ pipelineState, connected, workspaceDir, profile, logs, wsRef, installedModels, visionStatus, desktopStatus, modelScores }) {
     const [activeTab, setActiveTab] = useState('memory');
     const [generatedImgPath, setGeneratedImgPath] = useState(null);
     const [showZoomImage, setShowZoomImage] = useState(false);
@@ -28,25 +29,39 @@ function WorkbenchPage({ pipelineState, connected, workspaceDir, profile, logs, 
                     className={`workbench-tab ${activeTab === 'memory' ? 'active' : ''}`}
                     onClick={() => setActiveTab('memory')}
                 >
-                    <Database size={16} /> AI Memory Console ({profile?.known_facts?.length || 0})
+                    <Database size={15} />
+                    <span>AI Memory Console</span>
+                    <span className="workbench-tab-count">{profile?.known_facts?.length || 0}</span>
                 </button>
                 <button
                     className={`workbench-tab ${activeTab === 'tools' ? 'active' : ''}`}
                     onClick={() => setActiveTab('tools')}
                 >
-                    <Play size={16} /> Plugin Workbench
+                    <Blocks size={15} />
+                    <span>Plugin Workbench</span>
                 </button>
                 <button
                     className={`workbench-tab ${activeTab === 'diagnostics' ? 'active' : ''}`}
                     onClick={() => setActiveTab('diagnostics')}
                 >
-                    <Activity size={16} /> Telemetry & Pipeline
+                    <Activity size={15} />
+                    <span>Telemetry & Pipeline</span>
                 </button>
                 <button
                     className={`workbench-tab ${activeTab === 'logs' ? 'active' : ''}`}
                     onClick={() => setActiveTab('logs')}
                 >
-                    <FileText size={16} /> Live Logs ({logs.length})
+                    <ScrollText size={15} />
+                    <span>Live Logs</span>
+                    <span className="workbench-tab-count">{logs.length}</span>
+                </button>
+                <button
+                    className={`workbench-tab ${activeTab === 'vision' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('vision')}
+                >
+                    <Eye size={15} />
+                    <span>Screen Awareness</span>
+                    <span className={`nav-status-dot ${visionStatus?.enabled ? 'live' : 'offline'}`} aria-hidden="true" />
                 </button>
             </div>
 
@@ -78,12 +93,23 @@ function WorkbenchPage({ pipelineState, connected, workspaceDir, profile, logs, 
                         workspaceDir={workspaceDir} 
                         installedModels={installedModels}
                         profile={profile}
+                        modelScores={modelScores}
+                        wsRef={wsRef}
                     />
                 )}
 
                 {activeTab === 'logs' && (
                     <LiveLogsTab 
                         logs={logs} 
+                    />
+                )}
+
+                {activeTab === 'vision' && (
+                    <ScreenAwarenessTab
+                        connected={connected}
+                        wsRef={wsRef}
+                        visionStatus={visionStatus}
+                        desktopStatus={desktopStatus}
                     />
                 )}
             </div>

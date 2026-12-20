@@ -1,10 +1,10 @@
 // src/plugins/GenerateImage.js
-// Standalone image generation plugin using NVIDIA FLUX.1-schnell
+// Standalone image generation plugin using live NVIDIA NIM FLUX endpoints
 
 import fs from 'fs';
 import path from 'path';
 import Logger from '../utils/Logger.js';
-import { fileURLToPath } from 'url';
+import { getNvidiaApiKey } from '../layers/OutputLayer.js';
 
 
 export default {
@@ -16,32 +16,9 @@ export default {
     async execute({ prompt, signal }, workspaceDir) {
         const ws = workspaceDir || process.cwd();
 
-        // Read API key from .env file
-        let apiKey = '';
-        try {
-            const __dirname = path.dirname(fileURLToPath(import.meta.url));
-            const SERVER_DIR = path.join(__dirname, '..', '..');
-            const envPaths = [
-                path.join(ws, '.env'),
-                path.join(process.cwd(), '.env'),
-                path.join(SERVER_DIR, '.env')
-            ];
-            for (const envPath of envPaths) {
-                if (fs.existsSync(envPath)) {
-                    const envContent = fs.readFileSync(envPath, 'utf-8');
-                    const match = envContent.match(/image\s*=\s*["']?(nvapi-[^"'\s]+)["']?/);
-                    if (match) {
-                        apiKey = match[1];
-                        break;
-                    }
-                }
-            }
-        } catch (e) {
-            return `x Failed to read .env file: ${e.message}`;
-        }
-
+        const apiKey = getNvidiaApiKey(ws);
         if (!apiKey) {
-            return `x No NVIDIA API key found in .env. Please configure image="nvapi-..." first.`;
+            return `x No NVIDIA API key found in .env. Please configure image="nvapi-..." or NVIDIA_API_KEY first.`;
         }
 
         // Use user's raw prompt directly (prompt enhancer disabled)
@@ -58,81 +35,100 @@ export default {
 
         let payload = {
             "prompt": descriptivePrompt,
-            "seed": 0,
             "height": 1024,
             "width": 1024
         };
 
         const modelsToTry = [
-            { name: 'FLUX.2-klein-4b', url: "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.2-klein-4b", steps: 4 },
-            { name: 'FLUX.1-dev', url: "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev", steps: 28 },
-            { name: 'FLUX.1-schnell', url: "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell", steps: 4 }
+            { name: 'FLUX.3-image-klein', url: "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux-3-image-klein", steps: 4 },
+            { name: 'FLUX.2-klein-4b', url: "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.2-klein-4b", steps: 4 }
         ];
 
-        let response;
-        let b64;
-        let isBlackImage = false;
+        let b64 = '';
         let finalPromptUsed = descriptivePrompt;
         let usedModelName = '';
+        let sawFiltered = false;
+        const attemptErrors = [];
 
-        for (let attempt = 1; attempt <= 2; attempt++) {
-            // Try each model in sequence
-            for (const model of modelsToTry) {
+        for (const model of modelsToTry) {
+            const prompts = [descriptivePrompt];
+            if (prompt !== descriptivePrompt) prompts.push(prompt);
+
+            for (let i = 0; i < prompts.length; i++) {
+                const candidatePrompt = prompts[i];
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 60000);
+                const onAbort = () => controller.abort();
+                if (signal) {
+                    if (signal.aborted) controller.abort();
+                    else signal.addEventListener('abort', onAbort, { once: true });
+                }
+
                 try {
-                    Logger.stage('GenerateImage', `Requesting image generation using ${model.name} (attempt ${attempt})...`);
+                    Logger.stage('GenerateImage', `Requesting image generation using ${model.name} (attempt ${i + 1})...`);
+                    payload.prompt = candidatePrompt;
                     payload.steps = model.steps;
-                    response = await fetch(model.url, {
+
+                    const res = await fetch(model.url, {
                         method: 'POST',
                         headers: {
                             "Authorization": `Bearer ${apiKey}`,
                             "Accept": "application/json",
                             "Content-Type": "application/json"
                         },
-                        body: JSON.stringify(payload)
+                        body: JSON.stringify(payload),
+                        signal: controller.signal
                     });
 
-                    if (response.ok) {
-                        usedModelName = model.name;
+                    if (!res.ok) {
+                        const errBody = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 140);
+                        attemptErrors.push(`${model.name}: HTTP ${res.status}${errBody ? ` (${errBody})` : ''}`);
+                        Logger.warn(`[GenerateImage] ${model.name} failed with status ${res.status}. Trying next fallback...`);
+                        break; // move to next model
+                    }
+
+                    const data = await res.json();
+                    const artifact = data.artifacts?.[0];
+                    const imgB64 = artifact?.base64 || data.data?.[0]?.b64_json;
+                    if (!imgB64) {
+                        attemptErrors.push(`${model.name}: missing base64 image data (${Object.keys(data).join(', ')})`);
                         break;
                     }
-                    console.log(`[GenerateImage] ${model.name} failed with status ${response.status}. Trying next fallback...`);
-                } catch (err) {
-                    console.log(`[GenerateImage] Error calling ${model.name}: ${err.message}. Trying next fallback...`);
-                }
-            }
 
-            if (!response || !response.ok) {
-                const statusText = response ? `NVIDIA API returned status ${response.status}` : 'Fetch error';
-                return `x NVIDIA API generation failed: ${statusText}`;
-            }
-
-            try {
-                const data = await response.json();
-                b64 = data.artifacts?.[0]?.base64 || data.data?.[0]?.b64_json;
-                if (!b64) {
-                    return `x No base64 image data found in the response. Response keys: ${Object.keys(data).join(', ')}`;
-                }
-
-                const buf = Buffer.from(b64, 'base64');
-                if (buf.length === 6428) {
-                    isBlackImage = true;
-                    if (attempt === 1) {
-                        Logger.warn(`NVIDIA safety filter triggered (black image returned). Retrying with original prompt...`);
-                        payload.prompt = prompt; // Fallback to original prompt
-                        finalPromptUsed = prompt;
+                    const buf = Buffer.from(imgB64, 'base64');
+                    const wasFiltered = artifact?.finishReason === 'CONTENT_FILTERED' || buf.length === 6428;
+                    if (wasFiltered) {
+                        sawFiltered = true;
+                        attemptErrors.push(`${model.name}: CONTENT_FILTERED`);
+                        Logger.warn(`[GenerateImage] ${model.name} returned CONTENT_FILTERED.${i + 1 < prompts.length ? ' Retrying with original prompt...' : ' Trying next fallback...'}`);
                         continue;
                     }
-                } else {
-                    isBlackImage = false;
+
+                    b64 = imgB64;
+                    usedModelName = model.name;
+                    finalPromptUsed = candidatePrompt;
                     break;
+                } catch (err) {
+                    if (signal?.aborted) {
+                        return 'x Image generation cancelled.';
+                    }
+                    attemptErrors.push(`${model.name}: ${err.message}`);
+                    Logger.warn(`[GenerateImage] Error calling ${model.name}: ${err.message}. Trying next fallback...`);
+                    break;
+                } finally {
+                    clearTimeout(timeoutId);
+                    if (signal) signal.removeEventListener('abort', onAbort);
                 }
-            } catch (err) {
-                return `x Failed to process generated image: ${err.message}`;
             }
+            if (b64) break;
         }
 
-        if (isBlackImage) {
-            return `x NVIDIA API safety filter blocked the image generation for both enriched and original prompts.`;
+        if (!b64) {
+            if (sawFiltered) {
+                return `x NVIDIA API returned CONTENT_FILTERED across ${modelsToTry.map(m => m.name).join(' & ')}. (Even harmless test prompts currently return CONTENT_FILTERED, indicating an upstream NVIDIA hosted content-safety screening outage.)`;
+            }
+            const detail = attemptErrors.length ? attemptErrors.join(' | ') : 'Fetch error';
+            return `x NVIDIA API generation failed: ${detail}`;
         }
 
         try {

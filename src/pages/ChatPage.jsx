@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, MessageSquare, Database, GitBranch, Cpu, Eye, CheckCircle2, ChevronDown, ChevronUp, Bot, User, RefreshCw, X, Copy, Trash2, Edit3, RotateCcw, Check, Plus, History, Download, Printer, ZoomIn, ZoomOut, FileText, Maximize2 } from 'lucide-react';
+import { Send, Sparkles, MessageSquare, Database, GitBranch, Cpu, Eye, EyeOff, CheckCircle2, ChevronDown, ChevronUp, Bot, User, RefreshCw, X, Copy, Trash2, Edit3, RotateCcw, Check, Plus, History, Download, Printer, ZoomIn, ZoomOut, FileText, Maximize2, Mic, MicOff, ShieldCheck, Zap, MousePointerClick } from 'lucide-react';
+import { useWhisperSTT } from '../hooks/useWhisperSTT';
+import { LogIcon, getLogMeta } from '../components/LogIcon';
 
 function ChatPage({ 
     messages, 
@@ -10,8 +12,15 @@ function ChatPage({
     activeSessionId,
     createNewSession,
     changeActiveSession,
-    deleteSession
+    deleteSession,
+    visionStatus,
+    desktopStatus,
+    onToggleVision,
+    onToggleDesktop,
+    onTogglePermission
 }) {
+    const requireConfirm = desktopStatus?.requireConfirmation !== false;
+    const executionPolicyTag = requireConfirm ? 'ask' : 'direct';
     const [inputText, setInputText] = useState('');
     const [expandedPipelines, setExpandedPipelines] = useState({});
     const [collapsedMessages, setCollapsedMessages] = useState({});
@@ -26,6 +35,9 @@ function ChatPage({
     const [editingMessageId, setEditingMessageId] = useState(null);
     const [editingText, setEditingText] = useState('');
     const [copiedId, setCopiedId] = useState(null);
+    const [isListening, setIsListening] = useState(false);
+    const recognitionRef = useRef(null);
+    const baseTextRef = useRef('');
 
     const chatEndRef = useRef(null);
     const previewContainerRef = useRef(null);
@@ -364,10 +376,47 @@ function ChatPage({
         // Transmit via WS to Node backend
         wsRef.current.send(JSON.stringify({
             type: 'chat:message',
-            prompt: inputText
+            prompt: inputText,
+            executionPolicy: executionPolicyTag,
         }));
 
         setInputText('');
+    };
+
+    const whisperStt = useWhisperSTT({
+        wsRef,
+        target: 'chat',
+        autoStopOnSilence: false,
+        onTranscript: (text) => {
+            const base = baseTextRef.current.trim();
+            const speech = text.trim();
+            if (speech) {
+                setInputText(base ? `${base} ${speech}` : speech);
+            }
+            setIsListening(false);
+        },
+        onError: (msg) => {
+            console.error('[ChatPage Whisper STT] Error:', msg);
+            setIsListening(false);
+            alert(msg);
+        },
+    });
+
+    useEffect(() => {
+        setIsListening(whisperStt.isRecording || whisperStt.isTranscribing);
+    }, [whisperStt.isRecording, whisperStt.isTranscribing]);
+
+    const toggleSpeech = async () => {
+        if (whisperStt.isRecording) {
+            whisperStt.stop();
+            return;
+        }
+        if (whisperStt.isTranscribing) {
+            whisperStt.abort();
+            return;
+        }
+        baseTextRef.current = inputText;
+        await whisperStt.start();
     };
 
     const handleStopResponse = () => {
@@ -493,7 +542,8 @@ function ChatPage({
             }));
             wsRef.current.send(JSON.stringify({
                 type: 'chat:message',
-                prompt: editingText
+                prompt: editingText,
+                executionPolicy: executionPolicyTag,
             }));
         }
 
@@ -550,7 +600,8 @@ function ChatPage({
             }));
             wsRef.current.send(JSON.stringify({
                 type: 'chat:message',
-                prompt: userMsg.text
+                prompt: userMsg.text,
+                executionPolicy: executionPolicyTag,
             }));
         }
     };
@@ -597,15 +648,19 @@ function ChatPage({
 
                 {isExpanded && (
                     <div className="pipeline-expanded-steps log-trace-mode">
-                        {[...msg.logs].reverse().map((log, index) => (
-                            <div key={log.id || index} className="inline-log-row-stacked">
-                                <div className="log-time">{log.time}</div>
-                                <div className={`log-level-badge-stacked ${log.level.toLowerCase()}`}>
-                                    {log.level.toUpperCase()}
+                        {[...msg.logs].reverse().map((log, index) => {
+                            const { key, label } = getLogMeta(log.level);
+                            return (
+                                <div key={log.id || index} className="inline-log-row-stacked">
+                                    <div className="log-time">{log.time}</div>
+                                    <div className={`log-level-badge-stacked ${key}`}>
+                                        <LogIcon level={key} size={11} />
+                                        <span>{label}</span>
+                                    </div>
+                                    <div className="log-msg-text">{log.message}</div>
                                 </div>
-                                <div className="log-msg-text">{log.message}</div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 )}
             </div>
@@ -693,7 +748,7 @@ function ChatPage({
                         {messages.length <= 1 ? (
                             <div className="chat-welcome-hero">
                                 <div className="welcome-avatar">
-                                    <img src="/star.svg" alt="Aria Logo" className="welcome-avatar-star" />
+                                    <img src="/star.svg?v=2" alt="Aria Logo" className="welcome-avatar-star" />
                                 </div>
                                 <h2 className="welcome-title">Collaborate with Aria</h2>
                                 <p className="welcome-subtitle">Your local pipeline-guided AI agent workspace. Type a prompt or run CLI commands directly in the browser.</p>
@@ -709,14 +764,14 @@ function ChatPage({
                             </div>
                         ) : (
                             <div className="messages-list">
-                                {messages.map((msg) => {
+                                {messages.map((msg, idx) => {
                                     const isLongMsg = msg.sender === 'ai' && msg.text && msg.text.length > 600 && msg.id !== 'ai-pending';
                                     const isCollapsed = collapsedMessages[msg.id];
                                     return (
-                                    <div key={msg.id} className={`message-bubble-wrapper ${msg.sender}`}>
+                                    <div key={`${msg.id}_${idx}`} className={`message-bubble-wrapper ${msg.sender}`}>
                                         <div className="message-avatar-circle">
                                             {msg.sender === 'ai' ? (
-                                                <img src="/star.svg" alt="Aria" className="message-avatar-star" />
+                                                <img src="/star.svg?v=2" alt="Aria" className="message-avatar-star" />
                                             ) : (
                                                 <User size={18} />
                                             )}
@@ -824,6 +879,51 @@ function ChatPage({
                     </div>
 
                     <div className="chat-input-bar-container">
+                        <div className="task-policy-tag-bar">
+                            <span className="task-policy-label">Task Mode Tags:</span>
+                            <button
+                                type="button"
+                                disabled={!connected}
+                                onClick={() => onTogglePermission?.(true)}
+                                className={`policy-tag-chip ${requireConfirm ? 'active-ask' : ''}`}
+                                title="ARIA asks your confirmation before running desktop GUI or mutating tasks"
+                            >
+                                <ShieldCheck size={12} /> Ask Permission
+                            </button>
+                            <button
+                                type="button"
+                                disabled={!connected}
+                                onClick={() => onTogglePermission?.(false)}
+                                className={`policy-tag-chip ${!requireConfirm ? 'active-direct' : ''}`}
+                                title="ARIA executes safe desktop & terminal tasks directly without pausing"
+                            >
+                                <Zap size={12} /> Run Directly
+                            </button>
+                            <span className="task-policy-divider" />
+                            <button
+                                type="button"
+                                disabled={!connected}
+                                onClick={() => onToggleVision?.()}
+                                className={`policy-tag-chip ${visionStatus?.enabled ? 'active-eye' : ''}`}
+                                title="Toggle Screen Awareness (OCR & Vision)"
+                            >
+                                {visionStatus?.enabled ? <Eye size={12} /> : <EyeOff size={12} />}
+                                {visionStatus?.enabled ? 'Eyes: ON' : 'Eyes: OFF'}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={!connected}
+                                onClick={() => onToggleDesktop?.()}
+                                className={`policy-tag-chip ${desktopStatus?.enabled ? 'active-ctrl' : ''}`}
+                                title="Toggle Desktop Mouse/Keyboard Control"
+                            >
+                                <MousePointerClick size={12} />
+                                {desktopStatus?.enabled ? 'Control: ON' : 'Control: OFF'}
+                            </button>
+                            <span className="task-policy-hint" title="Inline tags also work in any message">
+                                #ask / #direct
+                            </span>
+                        </div>
                         <div className="chat-input-wrapper">
                             <textarea
                                 className="chat-input-textarea"
@@ -834,6 +934,27 @@ function ChatPage({
                                 disabled={!connected}
                                 rows={1}
                             />
+                            <button 
+                                type="button"
+                                className={`chat-mic-btn ${isListening ? 'active' : ''}`}
+                                onClick={toggleSpeech}
+                                title={isListening ? "Listening... click to stop" : "Voice input (Speak)"}
+                                style={{
+                                    background: isListening ? 'rgba(239, 68, 68, 0.2)' : 'transparent',
+                                    border: isListening ? '1px solid #ef4444' : 'none',
+                                    color: isListening ? '#ef4444' : 'var(--text-muted, #888)',
+                                    borderRadius: '8px',
+                                    padding: '8px',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    marginRight: '4px',
+                                    transition: 'all 0.2s ease'
+                                }}
+                            >
+                                {isListening ? <MicOff size={16} /> : <Mic size={16} />}
+                            </button>
                             {isAriaThinking ? (
                                 <button 
                                     className="chat-stop-btn active"

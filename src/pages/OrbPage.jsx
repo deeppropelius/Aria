@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Mic, MicOff, Volume2, VolumeX, Sparkles, AlertCircle, Play, Square, RefreshCw, X, MessageSquare, Database, ChevronDown, User, Copy, Check, Download, Printer, ZoomIn, ZoomOut, FileText } from 'lucide-react';
+import { Mic, MicOff, Volume2, VolumeX, Sparkles, AlertCircle, Play, Square, RefreshCw, X, MessageSquare, Database, ChevronDown, User, Copy, Check, Download, Printer, ZoomIn, ZoomOut, FileText, ShieldCheck, Zap } from 'lucide-react';
+import { useWhisperSTT } from '../hooks/useWhisperSTT';
 
 // --- GLSL Shaders ---
 
@@ -370,7 +371,8 @@ const atmosphereFragmentShader = `
     }
 `;
 
-function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentPrompt, setOrbSentPrompt }) {
+function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentPrompt, setOrbSentPrompt, desktopStatus, onTogglePermission }) {
+    const requireConfirm = desktopStatus?.requireConfirmation !== false;
     const canvasContainerRef = useRef(null);
     const [orbState, setOrbState] = useState(1); // 0: Idle, 1: Listen, 2: Speak
     const [isListening, setIsListening] = useState(false);
@@ -807,172 +809,181 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
     // Speech APIs refs
     const recognitionRef = useRef(null);
     const isRecognitionActiveRef = useRef(false);
+    const isTranscribingRef = useRef(false);
+    const silenceCooldownRef = useRef(false);
+    const startListeningRef = useRef(() => {});
     const lastSpokenMsgIdRef = useRef(null);
+    const awaitingAiPendingRef = useRef(false);
     const activeUtteranceRef = useRef(null);
+    const activeAudioRef = useRef(null);
+    const activeAudioUrlRef = useRef(null);
+    const activeTtsReqRef = useRef(null);
+    const speechEndTimerRef = useRef(null);
+    const browserSpeakDelayRef = useRef(null);
+    const silenceTimeoutRef = useRef(null);
+    const transcriptBufferRef = useRef('');
 
-    const startListening = () => {
-        if (!recognitionRef.current) return;
-        if (isSpeakingRef.current || isRecognitionActiveRef.current) return;
-        try {
-            isRecognitionActiveRef.current = true;
-            recognitionRef.current.start();
-        } catch (e) {
-            isRecognitionActiveRef.current = false;
-            console.warn('[STT] Failed to start recognition:', e);
-        }
-    };
+    const commitSpeech = (text) => {
+        clearTimeout(silenceTimeoutRef.current);
+        const promptText = (text || transcriptBufferRef.current || '').trim();
+        if (!promptText) return;
+        if (systemStatusRef.current === 'THINKING' || systemStatusRef.current === 'SPEAKING') return;
 
-    const stopListening = () => {
-        if (!recognitionRef.current) return;
-        try {
-            recognitionRef.current.abort();
-        } catch (e) { }
+        console.log('[STT] Committing Whisper voice prompt:', promptText);
+        transcriptBufferRef.current = '';
+        setRecognitionText('');
+        sendVoicePrompt(promptText);
         isRecognitionActiveRef.current = false;
         setIsListening(false);
     };
 
-    // --- Speech Recognition Setup ---
+    // Local faster-whisper STT via MediaRecorder -> WebSocket (works in Brave/Chrome/Firefox/offline)
+    const orbWhisper = useWhisperSTT({
+        wsRef,
+        target: 'orb',
+        autoStopOnSilence: true,
+        silenceMs: 1300,
+        onTranscript: (text, meta) => {
+            const clean = (text || '').trim();
+            setRecognitionText('');
+            isTranscribingRef.current = false;
+            if (!clean) {
+                console.log('[Orb STT] Empty/skipped transcript:', meta?.reason || 'blank');
+                // Brief cooldown before auto-listening again so empty clips never spin
+                silenceCooldownRef.current = true;
+                clearTimeout(silenceTimeoutRef.current);
+                silenceTimeoutRef.current = setTimeout(() => {
+                    silenceCooldownRef.current = false;
+                    if (autoModeRef.current && !manuallyPausedRef.current && !isSpeakingRef.current && systemStatusRef.current !== 'THINKING' && systemStatusRef.current !== 'SPEAKING') {
+                        orbStateRef.current = 1;
+                        setOrbState(1);
+                        systemStatusRef.current = 'LISTENING';
+                        setSystemStatus('LISTENING');
+                        startListeningRef.current();
+                    } else if (!autoModeRef.current) {
+                        orbStateRef.current = 0;
+                        setOrbState(0);
+                        systemStatusRef.current = 'PAUSED';
+                        setSystemStatus('PAUSED');
+                    }
+                }, 450);
+                return;
+            }
+            setRecognitionText(clean);
+            commitSpeech(clean);
+        },
+        onError: (msg) => {
+            console.error('[Orb Whisper STT] Error:', msg);
+            isRecognitionActiveRef.current = false;
+            setIsListening(false);
+            setErrorMessage(msg);
+            // Stop auto-retry loop on mic/backend errors
+            manuallyPausedRef.current = true;
+            setManuallyPaused(true);
+            systemStatusRef.current = 'PAUSED';
+            setSystemStatus('PAUSED');
+            orbStateRef.current = 0;
+            setOrbState(0);
+        },
+    });
+
     useEffect(() => {
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SpeechRecognition) {
-            setErrorMessage('Web Speech API is not supported in this browser. Please try Chrome.');
-            return;
-        }
-
-        const rec = new SpeechRecognition();
-        rec.continuous = false;
-        rec.interimResults = true;
-        rec.lang = 'en-US';
-
-        rec.onstart = () => {
-            console.log('[STT] Speech recognition started');
-            isRecognitionActiveRef.current = true;
-            setIsListening(true);
+        isRecognitionActiveRef.current = orbWhisper.isRecording;
+        isTranscribingRef.current = orbWhisper.isTranscribing;
+        setIsListening(orbWhisper.isRecording);
+        if (orbWhisper.isRecording) {
+            // Never allow mic recording to overwrite active THINKING / SPEAKING / ANALYZING states
+            if (systemStatusRef.current === 'THINKING' || systemStatusRef.current === 'SPEAKING' || systemStatusRef.current === 'ANALYZING') {
+                orbWhisper.abort();
+                return;
+            }
+            setErrorMessage('');
             orbStateRef.current = 1;
             setOrbState(1);
             systemStatusRef.current = 'LISTENING';
             setSystemStatus('LISTENING');
-            setErrorMessage('');
-        };
-
-        rec.onresult = (event) => {
-            let interimTranscript = '';
-            let finalTranscript = '';
-
-            for (let i = event.resultIndex; i < event.results.length; ++i) {
-                if (event.results[i].isFinal) {
-                    finalTranscript += event.results[i][0].transcript;
-                } else {
-                    interimTranscript += event.results[i][0].transcript;
-                }
-            }
-
-            const currentText = finalTranscript || interimTranscript;
-            setRecognitionText(currentText);
-
-            if (currentText.trim() && systemStatusRef.current !== 'ANALYZING') {
+        } else if (orbWhisper.isTranscribing) {
+            if (systemStatusRef.current !== 'THINKING' && systemStatusRef.current !== 'SPEAKING') {
                 systemStatusRef.current = 'ANALYZING';
                 setSystemStatus('ANALYZING');
+                setRecognitionText('Transcribing locally with Whisper...');
             }
+        }
+    }, [orbWhisper.isRecording, orbWhisper.isTranscribing]);
 
-            if (finalTranscript.trim()) {
-                console.log('[STT] Final Speech Detected:', finalTranscript);
-                sendVoicePrompt(finalTranscript);
-                rec.abort(); // Stop listening immediately while backend responds and voice speaks
-            }
-        };
+    const startListening = () => {
+        if (isSpeakingRef.current || isRecognitionActiveRef.current || isTranscribingRef.current || silenceCooldownRef.current) return;
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+        orbWhisper.start();
+    };
+    startListeningRef.current = startListening;
 
-        rec.onerror = (event) => {
-            console.error('[STT] Speech recognition error:', event.error);
-            let errMsg = '';
-            if (event.error === 'not-allowed') {
-                errMsg = 'Microphone access denied. Please enable mic permissions.';
-                manuallyPausedRef.current = true;
-                setManuallyPaused(true);
-                systemStatusRef.current = 'PAUSED';
-                setSystemStatus('PAUSED');
-                orbStateRef.current = 0;
-                setOrbState(0);
-            } else if (event.error === 'network') {
-                errMsg = 'Speech recognition network error. Please check connection.';
-            } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
-                errMsg = `Speech recognition error: ${event.error}`;
-            }
-            if (errMsg) {
-                setErrorMessage(errMsg);
-            }
-            isRecognitionActiveRef.current = false;
-        };
+    const stopListening = () => {
+        clearTimeout(silenceTimeoutRef.current);
+        silenceCooldownRef.current = false;
+        orbWhisper.abort();
+        isRecognitionActiveRef.current = false;
+        isTranscribingRef.current = false;
+        setIsListening(false);
+    };
 
-        rec.onend = () => {
-            console.log('[STT] Speech recognition ended');
-            isRecognitionActiveRef.current = false;
-            setIsListening(false);
-
-            // Go to LISTENING if we are not speaking and not thinking/paused
-            if (
-                systemStatusRef.current !== 'THINKING' &&
-                systemStatusRef.current !== 'SPEAKING' &&
-                !manuallyPausedRef.current
-            ) {
-                orbStateRef.current = 1;
-                setOrbState(1);
-                systemStatusRef.current = 'LISTENING';
-                setSystemStatus('LISTENING');
-            }
-
-            // Auto-restart if in autoMode and not paused/speaking/thinking
-            const shouldRestart = autoModeRef.current &&
-                                  !manuallyPausedRef.current &&
-                                  !isSpeakingRef.current &&
-                                  systemStatusRef.current !== 'THINKING' &&
-                                  systemStatusRef.current !== 'SPEAKING';
-            if (shouldRestart) {
-                console.log('[STT] Auto-restarting speech recognition...');
-                setTimeout(() => {
-                    const stillShouldRestart = autoModeRef.current &&
-                                               !manuallyPausedRef.current &&
-                                               !isSpeakingRef.current &&
-                                               systemStatusRef.current !== 'THINKING' &&
-                                               systemStatusRef.current !== 'SPEAKING' &&
-                                               !isRecognitionActiveRef.current;
-                    if (stillShouldRestart) {
-                        startListening();
-                    }
-                }, 300);
-            }
-        };
-
-        recognitionRef.current = rec;
-
-        return () => {
-            rec.abort();
-        };
-    }, []);
-
-    // Declaratively manage start/stop based on system state
+    // Declaratively manage start/stop based on system state (and WS reconnects)
     useEffect(() => {
-        const shouldBeListening = autoMode && !manuallyPaused && !isSpeaking && systemStatus !== 'THINKING' && systemStatus !== 'SPEAKING';
+        const shouldBeListening = autoMode && !manuallyPaused && !isSpeaking && systemStatus !== 'THINKING' && systemStatus !== 'SPEAKING' && systemStatus !== 'ANALYZING';
         if (shouldBeListening) {
-            startListening();
-        } else {
+            if (connected) startListeningRef.current();
+        } else if (systemStatus !== 'ANALYZING') {
             stopListening();
         }
-    }, [autoMode, manuallyPaused, isSpeaking, systemStatus]);
+    }, [autoMode, manuallyPaused, isSpeaking, systemStatus, connected]);
+
+    // Safety watchdog + tab-focus recovery so the Orb never gets stuck in LISTENING with a dead mic
+    useEffect(() => {
+        const tryRecover = (reason) => {
+            if (
+                autoModeRef.current &&
+                !manuallyPausedRef.current &&
+                !isSpeakingRef.current &&
+                !isTranscribingRef.current &&
+                !isRecognitionActiveRef.current &&
+                !silenceCooldownRef.current &&
+                systemStatusRef.current === 'LISTENING' &&
+                wsRef.current &&
+                wsRef.current.readyState === WebSocket.OPEN
+            ) {
+                console.log(`[Orb STT] Recovering listener (${reason})`);
+                startListeningRef.current();
+            }
+        };
+
+        const interval = setInterval(() => tryRecover('watchdog'), 1500);
+        const onVisibility = () => {
+            if (!document.hidden) tryRecover('tab_visible');
+        };
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+            clearInterval(interval);
+            document.removeEventListener('visibilitychange', onVisibility);
+        };
+    }, []);
 
     // Track AI replies to read aloud (only those triggered by Orb itself)
     useEffect(() => {
         if (messages.length === 0) return;
         const lastMsg = messages[messages.length - 1];
 
+        if (lastMsg.id === 'ai-pending') {
+            awaitingAiPendingRef.current = false;
+            return;
+        }
+
+        // If sendVoicePrompt just fired and React hasn't rendered ai-pending yet, don't unlock THINKING early
+        if (awaitingAiPendingRef.current) {
+            return;
+        }
+
         console.log('[TTS Debug] messages changed. lastMsg.id:', lastMsg?.id, 'sender:', lastMsg?.sender, 'hasText:', !!lastMsg?.text, 'orbSentPrompt:', orbSentPrompt);
 
-        // Only trigger TTS if:
-        // - Last message is from AI, fully finalized (not pending)
-        // - Not the welcome message
-        // - Not already spoken
-        // - Has actual text content
-        // - Orb page itself triggered the request (not Chat page)
         if (
             lastMsg.sender === 'ai' &&
             lastMsg.id !== 'welcome' &&
@@ -987,6 +998,22 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
             lastSpokenMsgIdRef.current = lastMsg.id;
             setOrbSentPrompt(false); // reset after consuming
             speakText(lastMsg.text);
+        } else if (lastMsg.id !== 'ai-pending' && systemStatusRef.current === 'THINKING') {
+            // Break THINKING deadlock when response arrives without TTS (or was stopped/empty)
+            if (orbSentPrompt) setOrbSentPrompt(false);
+            console.log('[STT] Response finalized without TTS. Returning to listening state.');
+            if (autoModeRef.current && !manuallyPausedRef.current) {
+                orbStateRef.current = 1;
+                setOrbState(1);
+                systemStatusRef.current = 'LISTENING';
+                setSystemStatus('LISTENING');
+                startListeningRef.current();
+            } else {
+                orbStateRef.current = 0;
+                setOrbState(0);
+                systemStatusRef.current = 'PAUSED';
+                setSystemStatus('PAUSED');
+            }
         }
     }, [messages, orbSentPrompt]);
 
@@ -1019,10 +1046,11 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
             return;
         }
 
+        awaitingAiPendingRef.current = true;
         systemStatusRef.current = 'THINKING';
         setSystemStatus('THINKING');
-        orbStateRef.current = 0;
-        setOrbState(0); // Go back to idle/quiet while thinking
+        orbStateRef.current = 1;
+        setOrbState(1); // Keep solid active orb while thinking (only wireframe when PAUSED)
 
         const userMsg = {
             id: Date.now(),
@@ -1056,155 +1084,327 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
         // Transmit via WS to backend
         wsRef.current.send(JSON.stringify({
             type: 'chat:message',
-            prompt: promptText
+            prompt: promptText,
+            executionPolicy: requireConfirm ? 'ask' : 'direct',
         }));
     };
 
 
 
-    // Text to Speech
-    const speakText = (text) => {
-        if (!text) return;
+    const stopActiveTts = () => {
+        activeTtsReqRef.current = null;
+        if (speechEndTimerRef.current) {
+            clearTimeout(speechEndTimerRef.current);
+            speechEndTimerRef.current = null;
+        }
+        if (browserSpeakDelayRef.current) {
+            clearTimeout(browserSpeakDelayRef.current);
+            browserSpeakDelayRef.current = null;
+        }
+        if (activeAudioRef.current) {
+            try {
+                activeAudioRef.current.onplay = null;
+                activeAudioRef.current.onloadedmetadata = null;
+                activeAudioRef.current.onended = null;
+                activeAudioRef.current.onerror = null;
+                activeAudioRef.current.pause();
+                activeAudioRef.current.src = '';
+            } catch {}
+            activeAudioRef.current = null;
+        }
+        if (activeAudioUrlRef.current) {
+            try { URL.revokeObjectURL(activeAudioUrlRef.current); } catch {}
+            activeAudioUrlRef.current = null;
+        }
+        if (typeof window !== 'undefined' && window.speechSynthesis) {
+            window.speechSynthesis.cancel();
+        }
+        activeUtteranceRef.current = null;
+    };
 
-        // Clean up markdown tags, URLs, and code blocks before speaking
-        let cleanText = text
-            .replace(/```[\s\S]*?```/g, '') // remove block code
-            .replace(/`[^`]+`/g, '') // remove inline code
-            .replace(/\*\*([^*]+)\*\*/g, '$1') // bold tags
-            .replace(/images\/[a-zA-Z0-9_\-]+\.png/g, 'image generated')
-            .replace(/[a-zA-Z0-9_\-]+\.docx/g, 'document generated')
-            .replace(/[a-zA-Z0-9_\-]+\.md/g, 'markdown document generated')
-            .replace(/[-*#_]/g, ' ')
-            .trim();
+    const finishSpeaking = (force = false) => {
+        if (speechEndTimerRef.current) {
+            clearTimeout(speechEndTimerRef.current);
+            speechEndTimerRef.current = null;
+        }
+        if (browserSpeakDelayRef.current) {
+            clearTimeout(browserSpeakDelayRef.current);
+            browserSpeakDelayRef.current = null;
+        }
+        if (!force && !isSpeakingRef.current && systemStatusRef.current !== 'SPEAKING') return;
+        console.log('[Orb TTS] Finished speaking -> returning to LISTENING/PAUSED');
+        isSpeakingRef.current = false;
+        setIsSpeaking(false);
+        if (autoModeRef.current && !manuallyPausedRef.current) {
+            orbStateRef.current = 1;
+            setOrbState(1);
+            systemStatusRef.current = 'LISTENING';
+            setSystemStatus('LISTENING');
+            setTimeout(() => {
+                if (autoModeRef.current && !manuallyPausedRef.current && !isSpeakingRef.current && systemStatusRef.current === 'LISTENING') {
+                    startListeningRef.current();
+                }
+            }, 180);
+        } else {
+            orbStateRef.current = 0;
+            setOrbState(0);
+            systemStatusRef.current = 'PAUSED';
+            setSystemStatus('PAUSED');
+        }
+        setRecognitionText('');
+    };
 
-        if (!cleanText) return;
-
-        console.log('[TTS Debug] speakText initiated with text length:', cleanText.length);
-
-        // Synchronously update speaking states to prevent race conditions on STT abort
-        isSpeakingRef.current = true;
-        setIsSpeaking(true);
-        orbStateRef.current = 2;
-        setOrbState(2);
-        systemStatusRef.current = 'SPEAKING';
-        setSystemStatus('SPEAKING');
-
-        // Stop current speaking
-        window.speechSynthesis.cancel();
-
-        // Stop recognition so it doesn't transcribe the speaker output
-        stopListening();
-
+    const speakBrowserFallback = (cleanText) => {
         const utterance = new SpeechSynthesisUtterance(cleanText);
-        activeUtteranceRef.current = utterance; // Keep a strong reference to prevent garbage collection
-        
+        activeUtteranceRef.current = utterance;
         utterance.rate = profile?.preferences?.voiceRate || 1.0;
         utterance.pitch = profile?.preferences?.voicePitch || 1.0;
 
-        // Select female voice
         const voices = window.speechSynthesis.getVoices();
-        const femaleNames = [
-            'zira', 'sabina', 'haruka', 'heera', 'elsa', 'susan', 'julie', 'paulina',
-            'huihui', 'yaoyao', 'hanhan', 'helena', 'katarina', 'tatiana', 'samantha',
-            'hazel', 'karen', 'moira', 'tessa', 'fiona', 'veena', 'victoria', 'google us english',
-            'jenny', 'aria', 'michelle', 'linda', 'catherine', 'helen', 'elizabeth', 'jessica',
-            'stephanie', 'sara', 'siri', 'cortana', 'natural', 'female'
+        const maleNames = [
+            'david', 'mark', 'george', 'james', 'richard', 'guy', 'ryan', 'liam',
+            'eric', 'daniel', 'ravi', 'prabhat', 'christopher', 'andrew', 'brian', 'steffan'
         ];
+        const preferredFemaleOrder = [
+            'microsoft aria', 'aria', 'microsoft jenny', 'jenny',
+            'microsoft zira', 'zira', 'microsoft heera', 'heera',
+            'samantha', 'microsoft hazel', 'hazel', 'karen', 'moira', 'tessa', 'fiona',
+            'veena', 'victoria', 'google uk english female', 'google us english',
+            'michelle', 'linda', 'catherine', 'helen', 'elizabeth', 'jessica',
+            'stephanie', 'sara', 'susan', 'sabina', 'julie', 'paulina', 'elsa', 'female'
+        ];
+        const isExcludedMale = (v) => {
+            const n = v.name.toLowerCase();
+            return maleNames.some(mn => n.includes(mn)) && !n.includes('female');
+        };
 
-        // Find English female voice first
-        let femaleVoice = voices.find(v => {
-            const name = v.name.toLowerCase();
-            const lang = v.lang.toLowerCase();
-            const isEnglish = lang.startsWith('en');
-            return isEnglish && femaleNames.some(fn => name.includes(fn));
-        });
+        let femaleVoice = null;
+        const lockedUri = profile?.preferences?.voiceURI || localStorage.getItem('aria_locked_tts_voice_uri');
+        if (lockedUri) femaleVoice = voices.find(v => v.voiceURI === lockedUri);
 
-        // Fallback to any female voice in any language
-        if (!femaleVoice) {
-            femaleVoice = voices.find(v => {
-                const name = v.name.toLowerCase();
-                return femaleNames.some(fn => name.includes(fn));
-            });
+        if (!femaleVoice && voices.length > 0) {
+            const enVoices = voices.filter(v => v.lang.toLowerCase().startsWith('en') && !isExcludedMale(v));
+            const pickFromPool = (pool) => {
+                for (const key of preferredFemaleOrder) {
+                    const match = pool.find(v => v.name.toLowerCase().includes(key));
+                    if (match) return match;
+                }
+                return null;
+            };
+            femaleVoice = pickFromPool(enVoices.filter(v => v.localService))
+                || pickFromPool(enVoices)
+                || voices.find(v => !isExcludedMale(v) && preferredFemaleOrder.some(k => v.name.toLowerCase().includes(k)))
+                || voices[0];
+            if (femaleVoice?.voiceURI) {
+                try { localStorage.setItem('aria_locked_tts_voice_uri', femaleVoice.voiceURI); } catch {}
+            }
         }
-
-        // Fallback to Google voices (which are high quality online voices on Chrome)
-        if (!femaleVoice) {
-            femaleVoice = voices.find(v => v.name.toLowerCase().includes('google'));
-        }
-
-        // Fallback to default
-        if (!femaleVoice) {
-            femaleVoice = voices[0];
-        }
-
         if (femaleVoice) {
             utterance.voice = femaleVoice;
-            console.log('[TTS] Using voice:', femaleVoice.name);
+            utterance.lang = femaleVoice.lang || 'en-US';
+        }
+        utterance.onend = () => { activeUtteranceRef.current = null; finishSpeaking(); };
+        utterance.onerror = () => { activeUtteranceRef.current = null; finishSpeaking(); };
+        const maxMs = Math.max(8_000, Math.min(60_000, cleanText.length * 140));
+        if (speechEndTimerRef.current) clearTimeout(speechEndTimerRef.current);
+        speechEndTimerRef.current = setTimeout(() => {
+            if (activeUtteranceRef.current === utterance || isSpeakingRef.current) {
+                console.warn('[Orb TTS] Browser speech onend watchdog fired; forcing finishSpeaking.');
+                try { window.speechSynthesis.cancel(); } catch {}
+                activeUtteranceRef.current = null;
+                finishSpeaking();
+            }
+        }, maxMs);
+        if (browserSpeakDelayRef.current) clearTimeout(browserSpeakDelayRef.current);
+        browserSpeakDelayRef.current = setTimeout(() => {
+            browserSpeakDelayRef.current = null;
+            if (activeUtteranceRef.current === utterance) {
+                window.speechSynthesis.speak(utterance);
+            }
+        }, 50);
+    };
+
+    const formatTextForSpeech = (rawText) => {
+        if (!rawText || typeof rawText !== 'string') return '';
+        const trimmed = rawText.trim();
+
+        // 1. Handle JSON / Feature [websearch] dumps cleanly so URLs & JSON are never read aloud
+        const featureMatch = trimmed.match(/^Feature\s*\[([^\]]+)\]:\s*([\s\S]+)$/i);
+        const possibleJson = featureMatch ? featureMatch[2].trim() : trimmed;
+        if (possibleJson.startsWith('{') || possibleJson.startsWith('[')) {
+            try {
+                const parsed = JSON.parse(possibleJson);
+                if (parsed?.type === 'websearch') {
+                    const q = parsed.query ? `for ${parsed.query}` : '';
+                    return `Here are the search results ${q}. Check the screen to explore them.`.replace(/\s+/g, ' ').trim();
+                }
+                if (typeof parsed?.summary === 'string' && parsed.summary.trim()) {
+                    return parsed.summary.trim();
+                }
+                if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+                    return parsed.message.trim();
+                }
+                return 'Done. Check the screen for details.';
+            } catch {}
         }
 
-        utterance.onstart = () => {
-            console.log('[TTS Debug] utterance onstart fired');
-            isSpeakingRef.current = true;
-            setIsSpeaking(true);
+        // 2. Summarize markdown WebSearch blocks cleanly instead of reading image/video link titles & URLs
+        const searchHeading = trimmed.match(/^##\s*[^\n]*Search Results for\s*"([^"]+)"/i);
+        if (searchHeading) {
+            return `Here are the search results for ${searchHeading[1]}. Check the screen to view the links and media.`;
+        }
+
+        // 3. Summarize desktop confirmation prompts concisely without reading raw step JSON
+        if (trimmed.startsWith('Ready to perform desktop action')) {
+            const summaryMatch = trimmed.match(/\*\*([^*]+)\*\*/);
+            const actionSummary = summaryMatch ? summaryMatch[1].replace(/\.$/, '') : 'the requested desktop action';
+            return `Ready to execute: ${actionSummary}. Click Approve and Run to continue.`;
+        }
+
+        return trimmed
+            .replace(/```[\s\S]*?```/g, '')
+            .replace(/`[^`]+`/g, '')
+            .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+            .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+            .replace(/https?:\/\/[^\s)"'\]]+/gi, '')
+            .replace(/\bwww\.[^\s)"'\]]+/gi, '')
+            .replace(/\{[^{}]*"action"\s*:[^{}]*\}/g, '')
+            .replace(/\*\*([^*]+)\*\*/g, '$1')
+            .replace(/images\/[a-zA-Z0-9_\-]+\.png/g, 'image generated')
+            .replace(/[a-zA-Z0-9_\-]+\.docx/g, 'document generated')
+            .replace(/[a-zA-Z0-9_\-]+\.md/g, 'markdown document generated')
+            .replace(/[-*#_{}[\]]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+    };
+
+    // Text to Speech (Neural edge-tts first -> browser fallback)
+    const speakText = (text) => {
+        if (!text) return;
+
+        let cleanText = formatTextForSpeech(text);
+
+        if (!cleanText) {
+            finishSpeaking(true);
+            return;
+        }
+
+        // Keep active thinking/analyzing orb until audio actually starts playing
+        isSpeakingRef.current = true;
+        setIsSpeaking(true);
+        stopActiveTts();
+        stopListening();
+
+        const beginSpeakingVisuals = () => {
             orbStateRef.current = 2;
             setOrbState(2);
             systemStatusRef.current = 'SPEAKING';
             setSystemStatus('SPEAKING');
         };
 
-        utterance.onend = () => {
-            console.log('[TTS Debug] utterance onend fired');
-            isSpeakingRef.current = false;
-            setIsSpeaking(false);
-            
-            if (autoModeRef.current && !manuallyPausedRef.current) {
-                orbStateRef.current = 1;
-                setOrbState(1);
-                systemStatusRef.current = 'LISTENING';
-                setSystemStatus('LISTENING');
-            } else {
-                orbStateRef.current = 0;
-                setOrbState(0);
-                systemStatusRef.current = 'PAUSED';
-                setSystemStatus('PAUSED');
-            }
-            setRecognitionText('');
-            activeUtteranceRef.current = null;
-        };
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            const reqId = `tts_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            activeTtsReqRef.current = reqId;
+            const voice = profile?.preferences?.neuralVoice || 'en-US-AvaNeural';
+            const rate = profile?.preferences?.voiceRate || 1.0;
+            const pitch = profile?.preferences?.voicePitch || 1.0;
 
-        utterance.onerror = (e) => {
-            console.error('[TTS Debug] utterance onerror fired:', e);
-            isSpeakingRef.current = false;
-            setIsSpeaking(false);
-            
-            if (autoModeRef.current && !manuallyPausedRef.current) {
-                orbStateRef.current = 1;
-                setOrbState(1);
-                systemStatusRef.current = 'LISTENING';
-                setSystemStatus('LISTENING');
-            } else {
-                orbStateRef.current = 0;
-                setOrbState(0);
-                systemStatusRef.current = 'PAUSED';
-                setSystemStatus('PAUSED');
-            }
-            activeUtteranceRef.current = null;
-        };
+            let ttsTimeout = null;
+            const cleanupListeners = () => {
+                clearTimeout(ttsTimeout);
+                window.removeEventListener('tts:audio', onAudio);
+                window.removeEventListener('tts:error', onErr);
+            };
+            ttsTimeout = setTimeout(() => {
+                cleanupListeners();
+                if (activeTtsReqRef.current !== reqId) return;
+                activeTtsReqRef.current = null;
+                beginSpeakingVisuals();
+                speakBrowserFallback(cleanText);
+            }, 12_000);
+            const onAudio = (e) => {
+                const payload = e.detail;
+                if (!payload || payload.requestId !== reqId) return;
+                cleanupListeners();
+                if (activeTtsReqRef.current !== reqId) return;
 
-        // Delay slightly to prevent Chrome cancel race condition
-        setTimeout(() => {
-            console.log('[TTS Debug] Calling window.speechSynthesis.speak');
-            window.speechSynthesis.speak(utterance);
-        }, 50);
+                try {
+                    const bin = atob(payload.audio);
+                    const bytes = new Uint8Array(bin.length);
+                    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                    const blob = new Blob([bytes], { type: payload.mimeType || 'audio/mpeg' });
+                    const url = URL.createObjectURL(blob);
+                    activeAudioUrlRef.current = url;
+                    const audio = new Audio(url);
+                    activeAudioRef.current = audio;
+
+                    const armAudioWatchdog = (sec) => {
+                        if (speechEndTimerRef.current) clearTimeout(speechEndTimerRef.current);
+                        const ms = Number.isFinite(sec) && sec > 0
+                            ? Math.min(90_000, Math.max(10_000, Math.ceil(sec * 1000) + 4_000))
+                            : 30_000;
+                        speechEndTimerRef.current = setTimeout(() => {
+                            if (activeAudioRef.current === audio || isSpeakingRef.current) {
+                                console.warn('[Orb TTS] Audio playback watchdog fired; forcing finishSpeaking.');
+                                stopActiveTts();
+                                finishSpeaking();
+                            }
+                        }, ms);
+                    };
+
+                    audio.onloadedmetadata = () => armAudioWatchdog(audio.duration);
+                    audio.onplay = () => {
+                        beginSpeakingVisuals();
+                        armAudioWatchdog(audio.duration);
+                    };
+                    audio.onended = () => {
+                        console.log('[Orb TTS] Audio onended');
+                        stopActiveTts();
+                        finishSpeaking();
+                    };
+                    audio.onerror = () => {
+                        console.warn('[Orb TTS] Audio onerror -> browser fallback');
+                        stopActiveTts();
+                        beginSpeakingVisuals();
+                        speakBrowserFallback(cleanText);
+                    };
+                    armAudioWatchdog(NaN);
+                    audio.play().catch((err) => {
+                        console.warn('[Orb TTS] Audio play() rejected -> browser fallback:', err?.message);
+                        stopActiveTts();
+                        beginSpeakingVisuals();
+                        speakBrowserFallback(cleanText);
+                    });
+                } catch {
+                    stopActiveTts();
+                    beginSpeakingVisuals();
+                    speakBrowserFallback(cleanText);
+                }
+            };
+            const onErr = (e) => {
+                const payload = e.detail;
+                if (!payload || payload.requestId !== reqId) return;
+                cleanupListeners();
+                if (activeTtsReqRef.current !== reqId) return;
+                beginSpeakingVisuals();
+                speakBrowserFallback(cleanText);
+            };
+
+            window.addEventListener('tts:audio', onAudio);
+            window.addEventListener('tts:error', onErr);
+            wsRef.current.send(JSON.stringify({ type: 'tts:speak', requestId: reqId, text: cleanText, voice, rate, pitch }));
+            return;
+        }
+
+        beginSpeakingVisuals();
+        speakBrowserFallback(cleanText);
     };
 
     const handleStopResponse = () => {
         window.playUISound('error');
 
-        // Cancel Speech Synthesis
-        if (typeof window !== 'undefined' && window.speechSynthesis) {
-            window.speechSynthesis.cancel();
-        }
+        // Cancel Speech Synthesis & Neural TTS
+        stopActiveTts();
         isSpeakingRef.current = false;
         setIsSpeaking(false);
 
@@ -1258,24 +1458,38 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
 
     // Manual status buttons handlers
     // "Listening" mode = mic open, waiting for speech
-    const handleListeningClick = () => {
-        window.speechSynthesis.cancel();
+    const handleListeningClick = async () => {
+        stopActiveTts();
         isSpeakingRef.current = false;
         setIsSpeaking(false);
         manuallyPausedRef.current = false;
         setManuallyPaused(false);
+        setErrorMessage('');
+
+        // Ensure browser microphone permission is requested on user gesture
+        try {
+            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                stream.getTracks().forEach(t => t.stop());
+            }
+        } catch (err) {
+            console.warn('[STT] Mic permission request:', err.message);
+            setErrorMessage('Microphone access denied. Please click the padlock or mic icon in your browser URL bar to allow microphone access.');
+            return;
+        }
+
         orbStateRef.current = 1;
         setOrbState(1);
         systemStatusRef.current = 'LISTENING';
         setSystemStatus('LISTENING');
         setTimeout(() => {
-            startListening();
+            startListeningRef.current();
         }, 100);
     };
 
     // "Pause" = stop mic, stop speaking, go fully paused
     const handlePauseClick = () => {
-        window.speechSynthesis.cancel();
+        stopActiveTts();
         isSpeakingRef.current = false;
         setIsSpeaking(false);
         manuallyPausedRef.current = true;
@@ -1524,6 +1738,256 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
         scene.add(atmospherePoints);
         atmosphereRef.current = atmospherePoints;
 
+        // --- Deep-Space Starfield (multi-spectral realistic stars + twinkling) ---
+        const starCount = 2200;
+        const starGeo = new THREE.BufferGeometry();
+        const starPositions = new Float32Array(starCount * 3);
+        const starColors = new Float32Array(starCount * 3);
+        const starSeeds = new Float32Array(starCount * 3); // [size, phase, brightness]
+        const spectralPalette = [
+            new THREE.Color('#cfe4ff'), // O/B blue-white
+            new THREE.Color('#ffffff'), // A/F crisp white
+            new THREE.Color('#f0f6ff'), // bright white-blue
+            new THREE.Color('#fff2cc'), // G warm yellow-white
+            new THREE.Color('#ffd2a1'), // K pale amber
+            new THREE.Color('#e2ccff'), // faint violet giant
+        ];
+
+        for (let i = 0; i < starCount; i++) {
+            const u = Math.random();
+            const v = Math.random();
+            const theta = u * 2.0 * Math.PI;
+            const phi = Math.acos(2.0 * v - 1.0);
+            const r = 18.0 + Math.random() * 52.0;
+
+            starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+            starPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+            starPositions[i * 3 + 2] = r * Math.cos(phi);
+
+            const col = spectralPalette[Math.floor(Math.random() * spectralPalette.length)];
+            starColors[i * 3] = col.r;
+            starColors[i * 3 + 1] = col.g;
+            starColors[i * 3 + 2] = col.b;
+
+            const isHeroStar = Math.random() > 0.93;
+            starSeeds[i * 3] = isHeroStar ? (1.8 + Math.random() * 2.2) : (0.55 + Math.random() * 1.15);
+            starSeeds[i * 3 + 1] = Math.random() * Math.PI * 2.0;
+            starSeeds[i * 3 + 2] = isHeroStar ? (0.85 + Math.random() * 0.15) : (0.3 + Math.random() * 0.55);
+        }
+
+        starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+        starGeo.setAttribute('aColor', new THREE.BufferAttribute(starColors, 3));
+        starGeo.setAttribute('aSeed', new THREE.BufferAttribute(starSeeds, 3));
+
+        const starMat = new THREE.ShaderMaterial({
+            uniforms: { uTime: { value: 0 } },
+            vertexShader: `
+                attribute vec3 aColor;
+                attribute vec3 aSeed;
+                uniform float uTime;
+                varying vec3 vColor;
+                varying float vAlpha;
+                varying float vHero;
+                void main() {
+                    vColor = aColor;
+                    float twinkle = 0.72 + 0.28 * sin(uTime * (0.7 + aSeed.x * 0.6) + aSeed.y);
+                    vAlpha = aSeed.z * twinkle;
+                    vHero = step(1.75, aSeed.x);
+                    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                    gl_PointSize = clamp((aSeed.x * 58.0) / max(-mvPosition.z, 1.0), 1.0, 14.0);
+                    gl_Position = projectionMatrix * mvPosition;
+                }
+            `,
+            fragmentShader: `
+                varying vec3 vColor;
+                varying float vAlpha;
+                varying float vHero;
+                void main() {
+                    vec2 uv = gl_PointCoord - 0.5;
+                    float d = length(uv);
+                    if (d > 0.5) discard;
+                    float core = exp(-d * d * 42.0);
+                    float halo = exp(-d * d * 8.5) * 0.45;
+                    float spike = vHero * (
+                        exp(-abs(uv.x) * 32.0) * exp(-abs(uv.y) * 5.0) +
+                        exp(-abs(uv.y) * 32.0) * exp(-abs(uv.x) * 5.0)
+                    ) * 0.35;
+                    float intensity = core + halo + spike;
+                    gl_FragColor = vec4(vColor * (1.0 + core * 0.4), intensity * vAlpha);
+                }
+            `,
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+        });
+
+        const deepStars = new THREE.Points(starGeo, starMat);
+        scene.add(deepStars);
+
+        // --- Tilted Milky Way / Galactic Dust Band ---
+        const dustBandCount = 1100;
+        const dustBandGeo = new THREE.BufferGeometry();
+        const dustBandPos = new Float32Array(dustBandCount * 3);
+        const dustBandColors = new Float32Array(dustBandCount * 3);
+        const bandPalette = [
+            new THREE.Color('#3b82f6'),
+            new THREE.Color('#6366f1'),
+            new THREE.Color('#a855f7'),
+            new THREE.Color('#22d3ee'),
+            new THREE.Color('#e0f2fe'),
+        ];
+
+        for (let i = 0; i < dustBandCount; i++) {
+            const angle = Math.random() * Math.PI * 2.0;
+            const r = 14.0 + Math.random() * 28.0;
+            // Gaussian-like vertical scatter around the galactic plane
+            const spread = (Math.random() + Math.random() + Math.random() - 1.5) * 3.8;
+            const radialJitter = (Math.random() - 0.5) * 3.0;
+            dustBandPos[i * 3] = Math.cos(angle) * (r + radialJitter);
+            dustBandPos[i * 3 + 1] = spread;
+            dustBandPos[i * 3 + 2] = Math.sin(angle) * (r + radialJitter);
+
+            const col = bandPalette[Math.floor(Math.random() * bandPalette.length)];
+            dustBandColors[i * 3] = col.r;
+            dustBandColors[i * 3 + 1] = col.g;
+            dustBandColors[i * 3 + 2] = col.b;
+        }
+        dustBandGeo.setAttribute('position', new THREE.BufferAttribute(dustBandPos, 3));
+        dustBandGeo.setAttribute('color', new THREE.BufferAttribute(dustBandColors, 3));
+
+        const dustBandMat = new THREE.PointsMaterial({
+            size: 0.14,
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.42,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            sizeAttenuation: true,
+        });
+        const dustBand = new THREE.Points(dustBandGeo, dustBandMat);
+        dustBand.rotation.x = 0.42;
+        dustBand.rotation.z = -0.28;
+        scene.add(dustBand);
+
+        // --- Procedural Realistic Nebula Dust Clouds ---
+        const makeNebulaTexture = (rgb, seed) => {
+            const size = 256;
+            const c = document.createElement('canvas');
+            c.width = size;
+            c.height = size;
+            const ctx = c.getContext('2d');
+            ctx.clearRect(0, 0, size, size);
+            // Layered soft organic puffs to look like interstellar dust clouds
+            let s = seed;
+            const rand = () => {
+                s = (s * 16807) % 2147483647;
+                return (s - 1) / 2147483646;
+            };
+            const puffs = 14;
+            for (let p = 0; p < puffs; p++) {
+                const px = size * (0.28 + rand() * 0.44);
+                const py = size * (0.28 + rand() * 0.44);
+                const pr = size * (0.16 + rand() * 0.28);
+                const alpha = 0.06 + rand() * 0.08;
+                const g = ctx.createRadialGradient(px, py, 0, px, py, pr);
+                g.addColorStop(0, `rgba(${rgb}, ${alpha})`);
+                g.addColorStop(0.45, `rgba(${rgb}, ${alpha * 0.45})`);
+                g.addColorStop(1, `rgba(${rgb}, 0)`);
+                ctx.fillStyle = g;
+                ctx.fillRect(0, 0, size, size);
+            }
+            const tex = new THREE.CanvasTexture(c);
+            tex.needsUpdate = true;
+            return tex;
+        };
+
+        const nebulaGroup = new THREE.Group();
+        const nebulaColors = [
+            '56, 189, 248',  // cyan nebula
+            '147, 51, 234',  // cosmic violet
+            '59, 130, 246',  // deep blue
+            '236, 72, 153',  // magenta rose dust
+            '129, 140, 248', // indigo mist
+        ];
+        const nebulaTextures = nebulaColors.map((rgb, i) => makeNebulaTexture(rgb, 1337 + i * 7919));
+        const nebulaMaterials = [];
+        const nebulaSprites = [];
+
+        for (let i = 0; i < 22; i++) {
+            const tex = nebulaTextures[i % nebulaTextures.length];
+            const mat = new THREE.SpriteMaterial({
+                map: tex,
+                transparent: true,
+                opacity: 0.28 + Math.random() * 0.22,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+            });
+            nebulaMaterials.push(mat);
+            const sprite = new THREE.Sprite(mat);
+            const spreadAngle = Math.random() * Math.PI * 2;
+            const spreadRadius = 5 + Math.random() * 20;
+            sprite.position.set(
+                Math.cos(spreadAngle) * spreadRadius,
+                (Math.random() - 0.5) * 14,
+                -14 - Math.random() * 24
+            );
+            const scale = 14 + Math.random() * 18;
+            sprite.scale.set(scale * (1.0 + Math.random() * 0.45), scale, 1);
+            sprite.material.rotation = Math.random() * Math.PI * 2;
+            nebulaGroup.add(sprite);
+            nebulaSprites.push(sprite);
+        }
+        scene.add(nebulaGroup);
+
+        // --- Solar-System Orbital Rings & Distant Orbiting Motes ---
+        const solarSystemGroup = new THREE.Group();
+        solarSystemGroup.rotation.x = 1.18;
+        solarSystemGroup.rotation.y = -0.22;
+
+        const orbitGeos = [];
+        const orbitMats = [];
+        const orbiters = [];
+        const orbitDefs = [
+            { radius: 3.85, color: 0x38bdf8, opacity: 0.16, speed: 0.22, moteSize: 0.045 },
+            { radius: 5.4, color: 0xc084fc, opacity: 0.11, speed: -0.13, moteSize: 0.055 },
+            { radius: 7.4, color: 0x22d3ee, opacity: 0.08, speed: 0.08, moteSize: 0.065 },
+        ];
+        const moteGeo = new THREE.SphereGeometry(1, 12, 12);
+        const moteMats = [];
+
+        orbitDefs.forEach((def, idx) => {
+            const segments = 128;
+            const pts = [];
+            for (let s = 0; s < segments; s++) {
+                const a = (s / segments) * Math.PI * 2;
+                pts.push(new THREE.Vector3(Math.cos(a) * def.radius, Math.sin(a) * def.radius, 0));
+            }
+            const oGeo = new THREE.BufferGeometry().setFromPoints(pts);
+            const oMat = new THREE.LineBasicMaterial({
+                color: def.color,
+                transparent: true,
+                opacity: def.opacity,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+            });
+            orbitGeos.push(oGeo);
+            orbitMats.push(oMat);
+            solarSystemGroup.add(new THREE.LineLoop(oGeo, oMat));
+
+            // Tiny glowing distant planetoid / satellite mote along each orbit
+            const mMat = new THREE.MeshBasicMaterial({
+                color: def.color,
+                transparent: true,
+                opacity: 0.78,
+            });
+            moteMats.push(mMat);
+            const mote = new THREE.Mesh(moteGeo, mMat);
+            mote.scale.setScalar(def.moteSize);
+            solarSystemGroup.add(mote);
+            orbiters.push({ mesh: mote, radius: def.radius, speed: def.speed, phase: idx * 2.1 });
+        });
+        scene.add(solarSystemGroup);
+
         // Lighting
         const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
         scene.add(ambientLight);
@@ -1564,7 +2028,9 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
                 targetAudioDataRef.current = 0.5 + Math.random() * 0.5;
             } else if (uniformsRef.current.uState.value === 2) { // Speak
                 targetAudioDataRef.current = 0.85 + Math.sin(elapsedTime * 11.5) * 0.45;
-            } else { // Idle
+            } else if (systemStatusRef.current === 'ANALYZING' || systemStatusRef.current === 'THINKING') { // Thinking pulse
+                targetAudioDataRef.current = 0.35 + Math.sin(elapsedTime * 3.5) * 0.12;
+            } else { // Idle / Paused
                 targetAudioDataRef.current = 0.12 + Math.sin(elapsedTime * 1.5) * 0.05;
             }
 
@@ -1630,7 +2096,22 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
             shell.position.y = totalY;
             particles.position.y = totalY;
             atmospherePoints.position.y = totalY;
+            solarSystemGroup.position.y = totalY;
             pointLight.position.y = totalY;
+
+            // Animate deep-space starfield, galactic dust band, nebula clouds & orbital motes
+            starMat.uniforms.uTime.value = elapsedTime;
+            deepStars.rotation.y += 0.00009;
+            deepStars.rotation.x += 0.00002;
+            dustBand.rotation.y += 0.00018;
+            nebulaGroup.rotation.z = Math.sin(elapsedTime * 0.03) * 0.04;
+            nebulaSprites.forEach((sp, idx) => {
+                sp.material.rotation += (idx % 2 === 0 ? 0.00012 : -0.0001);
+            });
+            orbiters.forEach((o) => {
+                const a = elapsedTime * o.speed + o.phase;
+                o.mesh.position.set(Math.cos(a) * o.radius, Math.sin(a) * o.radius, 0);
+            });
 
             // Wobble scene slightly
             scene.rotation.y = Math.sin(elapsedTime * 0.08) * 0.08;
@@ -1654,10 +2135,15 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
         // Immediate sync after mount so the orb is centered from frame 1
         handleResize();
         window.addEventListener('resize', handleResize);
+        const resizeObserver = typeof ResizeObserver !== 'undefined'
+            ? new ResizeObserver(() => handleResize())
+            : null;
+        resizeObserver?.observe(container);
 
         return () => {
             cancelAnimationFrame(animationFrameId);
             window.removeEventListener('resize', handleResize);
+            resizeObserver?.disconnect();
             if (renderer && renderer.domElement) {
                 container.removeChild(renderer.domElement);
             }
@@ -1671,6 +2157,16 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
             particleMaterial.dispose();
             atmosphereGeometry.dispose();
             atmosphereMaterial.dispose();
+            starGeo.dispose();
+            starMat.dispose();
+            dustBandGeo.dispose();
+            dustBandMat.dispose();
+            nebulaTextures.forEach(t => t.dispose());
+            nebulaMaterials.forEach(m => m.dispose());
+            orbitGeos.forEach(g => g.dispose());
+            orbitMats.forEach(m => m.dispose());
+            moteGeo.dispose();
+            moteMats.forEach(m => m.dispose());
         };
     }, []);
 
@@ -1707,7 +2203,13 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
             </div>
 
             {/* 3D WebGL Canvas container */}
-            <div ref={canvasContainerRef} className="orb-3d-canvas-viewport" />
+            <div 
+                ref={canvasContainerRef} 
+                className="orb-3d-canvas-viewport" 
+                onClick={handleListeningClick} 
+                style={{ cursor: 'pointer' }} 
+                title="Click the Orb to start listening" 
+            />
 
             {/* Status overlay */}
             <div className="orb-status-display-group">
@@ -1839,6 +2341,17 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
                 >
                     {autoMode ? <Mic size={14} /> : <MicOff size={14} />}
                     <span>{autoMode ? 'Auto: ON' : 'Auto: OFF'}</span>
+                </button>
+
+                <div className="panel-divider" />
+
+                <button
+                    onClick={() => onTogglePermission?.()}
+                    className={`control-btn ${requireConfirm ? 'policy-ask' : 'policy-direct'}`}
+                    title={requireConfirm ? 'Task Permission: Ask First (click for Run Directly)' : 'Task Permission: Run Directly (click for Ask First)'}
+                >
+                    {requireConfirm ? <ShieldCheck size={14} /> : <Zap size={14} />}
+                    <span>{requireConfirm ? 'Ask First' : 'Run Direct'}</span>
                 </button>
 
                 <div className="panel-divider" />

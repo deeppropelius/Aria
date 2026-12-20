@@ -20,8 +20,18 @@ import { contextManager }  from './src/layers/ContextManager.js';
 import { RouterLayer }     from './src/layers/RouterLayer.js';
 import { ExecutionLayer }  from './src/layers/ExecutionLayer.js';
 import { ReflectionLayer } from './src/layers/ReflectionLayer.js';
-import { OutputLayer, refreshInstalledModels } from './src/layers/OutputLayer.js';
+import { OutputLayer, refreshInstalledModels, modelScoreManager } from './src/layers/OutputLayer.js';
 import { runTerminal }     from './src/layers/ExecutionLayer.js';
+import { tempMediaService } from './src/media/TempMediaService.js';
+
+// ── Visual Perception (Tier 5) ────────────────────────────────────────────
+import { visualContextManager } from './src/vision/index.js';
+
+// ── Local Speech-to-Text (faster-whisper) & Neural TTS (edge-tts) ───────────
+import { sttService, ttsService } from './src/voice/index.js';
+
+// ── Desktop Control (P2 Visual Action Grounding) ──────────────────────────
+import { desktopController } from './src/desktop/index.js';
 
 // ── Plugins ───────────────────────────────────────────────────────────────
 import { pluginManager }   from './src/plugins/PluginManager.js';
@@ -63,46 +73,112 @@ const activeProcesses = new Map();
 // when the user sends a second message.
 const messageQueue = [];
 let pipelineRunning = false;
+let drainingQueue = false;
+let currentRunId = 0;
+
+function classifyVisionModeForPrompt(cleanPrompt) {
+    const p = String(cleanPrompt || '').trim();
+    if (!p) return 'none';
+
+    // Short greetings / acknowledgments never need screenshots or cloud VLMs
+    if (/^(hi+|hey+|hello+|yo|oh+|ok+|okay|cool|nice|thanks?|thank you|bye+|good\s+(morning|night|evening|afternoon)|yes|no|sure|got it|try again|again)\b[.!?]*$/i.test(p)) {
+        return 'none';
+    }
+
+    // Pure open/type/scroll/tab desktop actions don't need cloud VLM either
+    const isPureDesktopCmd = /\b(open|launch|focus|switch to|type|scroll|press|new tab|close tab|next tab|previous tab|reopen tab|what tabs|which tabs|list tabs)\b/i.test(p) &&
+        !/\b(screen|see|look|visible|what's on|whats on|click|checkbox|button|error|read)\b/i.test(p);
+    if (isPureDesktopCmd) return 'none';
+
+    // Prompts explicitly asking about what's on screen, errors, UI elements, or visuals → full vision
+    const needsFullVlm = /\b(on my screen|see my screen|look at|screenshot|visible|what('s| is) on|this page|this window|this error|screen|read this|click|button|checkbox|image on|ui|layout|showing|displayed|analyze.*screen)\b/i.test(p);
+    if (needsFullVlm) return 'full';
+
+    // Everything else while Eyes is ON: fast local window + WinOCR only (no cloud VLM stall)
+    return 'ocr_only';
+}
 
 async function enqueuePrompt(socket, data) {
     messageQueue.push({ socket, data });
-    if (!pipelineRunning) {
+    if (!drainingQueue) {
         await drainQueue();
     }
 }
 
+function parseExecutionPolicyPrompt(rawPrompt, explicitPolicy) {
+    let prompt = String(rawPrompt || '');
+    let policy = ['ask', 'direct', 'policy'].includes(explicitPolicy) ? explicitPolicy : 'policy';
+    const directTag = /\s*(?:#(?:direct|auto|run_direct)|\[(?:direct|run directly|run direct|auto)\])/gi;
+    const askTag = /\s*(?:#(?:ask|confirm|permission)|\[(?:ask|ask permission|confirm)\])/gi;
+    if (directTag.test(prompt)) {
+        policy = 'direct';
+        prompt = prompt.replace(directTag, ' ').replace(/\s+/g, ' ').trim();
+    } else if (askTag.test(prompt)) {
+        policy = 'ask';
+        prompt = prompt.replace(askTag, ' ').replace(/\s+/g, ' ').trim();
+    }
+    return { prompt: prompt || rawPrompt, policy };
+}
+
 async function drainQueue() {
-    while (messageQueue.length > 0) {
-        const { socket, data } = messageQueue.shift();
-        pipelineRunning = true;
+    if (drainingQueue) return;
+    drainingQueue = true;
+    try {
+        while (messageQueue.length > 0) {
+            const { socket, data } = messageQueue.shift();
+            pipelineRunning = true;
+            const runId = ++currentRunId;
 
-        console.log(`[Queue] Processing prompt: "${data.prompt}"`);
-        Logger.info(`[Chat UI] Received prompt: "${data.prompt}"`);
+            const { prompt: cleanPrompt, policy: executionPolicy } = parseExecutionPolicyPrompt(data.prompt, data.executionPolicy);
 
-        const ctx = new AgentContext(data.prompt, {
-            workspaceDir: WORKSPACE_DIR,
-            history:      contextManager.getHistory(),
-            userProfile:  contextManager.getProfile(),
-        });
-        activeAgentContext = ctx;
-        activeAgentSocket  = socket;
+            console.log(`[Queue] Processing prompt: "${cleanPrompt}" (policy=${executionPolicy})`);
+            Logger.info(`[Chat UI] Received prompt: "${cleanPrompt}"`);
 
-        bus.emit(AGENT_EVENTS.INPUT_RECEIVED, { input: data.prompt });
+            // Create AgentContext BEFORE vision so chat:stop aborts slow captures/VLMs immediately
+            const ctx = new AgentContext(cleanPrompt, {
+                workspaceDir: WORKSPACE_DIR,
+                history:      contextManager.getHistory(),
+                userProfile:  contextManager.getProfile(),
+                visualContext: null,
+                executionPolicy,
+            });
+            activeAgentContext = ctx;
+            activeAgentSocket  = socket;
 
-        try {
-            await pipeline.run(ctx);
-        } catch (err) {
-            console.error('[Queue] Pipeline error:', err.message);
-        } finally {
-            if (activeAgentContext === ctx) activeAgentContext = null;
-            if (activeAgentSocket  === socket) activeAgentSocket = null;
-            pipelineRunning = false;
+            const visionMode = classifyVisionModeForPrompt(cleanPrompt);
+            if (visionMode !== 'none' && visualContextManager.permissions?.enabled) {
+                ctx.visualContext = await visualContextManager.buildContextForPrompt(WORKSPACE_DIR, cleanPrompt, {
+                    signal: ctx.signal,
+                    mode: visionMode,
+                });
+            }
+
+            if (ctx.signal?.aborted || runId !== currentRunId) {
+                if (activeAgentContext === ctx) activeAgentContext = null;
+                if (activeAgentSocket === socket) activeAgentSocket = null;
+                continue;
+            }
+
+            bus.emit(AGENT_EVENTS.INPUT_RECEIVED, { input: cleanPrompt });
+
+            try {
+                await pipeline.run(ctx);
+            } catch (err) {
+                console.error('[Queue] Pipeline error:', err.message);
+            } finally {
+                if (activeAgentContext === ctx) activeAgentContext = null;
+                if (activeAgentSocket  === socket) activeAgentSocket = null;
+            }
         }
+    } finally {
+        drainingQueue = false;
+        pipelineRunning = false;
     }
 }
 
 // ── Live Dashboard (HTTP + WebSocket) ────────────────────────────────────
-const WS_PORT    = 4200;
+const WS_PORT         = Number(process.env.ARIA_PORT || 4200);
+const ARIA_SUPERVISED = process.env.ARIA_SUPERVISED === '1';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let DASH_PATH = path.join(__dirname, '..', 'dist', 'index.html');
@@ -172,10 +248,139 @@ function findFileRecursively(dir, fileName) {
     return null;
 }
 
+// ── Low-power Sleep / Wake Manager ──────────────────────────────────────────
+let serverSleeping = false;
+let shuttingDownForSleep = false;
+let lastActivityAt = Date.now();
+const SERVER_IDLE_SLEEP_MS = Number(process.env.ARIA_IDLE_SLEEP_MS || 10 * 60_000);
+let visionWasEnabledBeforeSleep = false;
+let activeHttpServer = null;
+
+function releaseHeavyResources(deleteTempMedia = true) {
+    try {
+        visionWasEnabledBeforeSleep = Boolean(visualContextManager.permissions?.enabled);
+        if (visionWasEnabledBeforeSleep) {
+            visualContextManager.stop({ deleteTemp: false });
+        }
+    } catch {}
+    try { sttService.shutdown(); } catch {}
+    try { ttsService.shutdown(); } catch {}
+    try { modelScoreManager.flush(); } catch {}
+    if (deleteTempMedia) {
+        try { tempMediaService.shutdown(); } catch {}
+    }
+}
+
+function gracefulExitForSleep(reason = 'supervisor_sleep') {
+    if (shuttingDownForSleep) return;
+    shuttingDownForSleep = true;
+    serverSleeping = true;
+    Logger.info(`[Sleep] Stopping Aria worker process (${reason}) to free RAM/CPU...`);
+    broadcastWs({
+        type: 'system:sleep_state',
+        payload: { sleeping: true, processStopped: true, reason, ts: Date.now() },
+    });
+    releaseHeavyResources(true);
+    setTimeout(() => {
+        try { activeHttpServer?.close(); } catch {}
+        process.exit(0);
+    }, 180).unref();
+}
+
+if (ARIA_SUPERVISED) {
+    process.on('message', (msg) => {
+        if (msg?.type === 'sleep') {
+            gracefulExitForSleep(msg.reason || 'supervisor_sleep');
+        }
+    });
+}
+
+function enterServerSleep(reason = 'idle') {
+    if (serverSleeping || pipelineRunning) return;
+    if (ARIA_SUPERVISED && process.connected) {
+        serverSleeping = true;
+        broadcastWs({
+            type: 'system:sleep_state',
+            payload: { sleeping: true, processStopped: true, reason, ts: Date.now() },
+        });
+        try { process.send({ type: 'request_sleep', reason }); } catch {}
+        return;
+    }
+    serverSleeping = true;
+    releaseHeavyResources(true);
+    Logger.info(`[Sleep] Server entered low-power sleep (${reason}) — STT/TTS workers stopped.`);
+    broadcastWs({ type: 'system:sleep_state', payload: { sleeping: true, processStopped: false, reason, ts: Date.now() } });
+}
+
+function wakeServer(reason = 'activity') {
+    lastActivityAt = Date.now();
+    if (!serverSleeping) return;
+    serverSleeping = false;
+    Logger.info(`[Sleep] Waking server (${reason}) — restarting STT/TTS workers...`);
+    sttService.ensureStarted().catch(err => Logger.warn(`[STT] Wake restart warning: ${err.message}`));
+    ttsService.ensureStarted().catch(err => Logger.warn(`[TTS] Wake restart warning: ${err.message}`));
+    if (visionWasEnabledBeforeSleep) {
+        visionWasEnabledBeforeSleep = false;
+        try {
+            visualContextManager.start({ allowCloudVision: true, allowCloudOcr: true });
+            broadcastWs({ type: 'vision:status', payload: visualContextManager.getStatus() });
+        } catch {}
+    }
+    broadcastWs({ type: 'system:sleep_state', payload: { sleeping: false, processStopped: false, reason, ts: Date.now() } });
+}
+
+setInterval(() => {
+    if (!serverSleeping && !pipelineRunning && (Date.now() - lastActivityAt >= SERVER_IDLE_SLEEP_MS)) {
+        enterServerSleep('server_idle_timeout');
+    }
+}, 30_000).unref();
+
 async function handleClientMessage(socket, rawText) {
     try {
-        console.log("[WebSocket] Raw text received from client:", rawText);
+        console.log("[WebSocket] Raw text received from client:", rawText.length > 300 ? `${rawText.slice(0, 120)}... (${rawText.length} bytes)` : rawText);
         const data = JSON.parse(rawText);
+
+        if (data.type === 'system:sleep') {
+            enterServerSleep(data.reason || 'client_idle');
+            return;
+        }
+        if (data.type === 'system:wake') {
+            wakeServer('client_wake');
+            return;
+        }
+        if (data.type === 'system:sleep_status') {
+            sendWs(socket, { type: 'system:sleep_state', payload: { sleeping: serverSleeping, processStopped: false, ts: Date.now() } });
+            return;
+        }
+        if (data.type === 'telemetry:get_scores') {
+            sendWs(socket, { type: 'model:scores', payload: modelScoreManager.getSnapshot() });
+            return;
+        }
+        if (data.type === 'telemetry:reset_scores') {
+            modelScoreManager.reset();
+            Logger.info('[ModelScore] Model health scores reset by user.');
+            broadcastWs({ type: 'model:scores', payload: modelScoreManager.getSnapshot() });
+            return;
+        }
+        if (data.type === 'telemetry:prune_retired') {
+            modelScoreManager.pruneRetired();
+            Logger.info('[ModelScore] Pruned retired model entries.');
+            broadcastWs({ type: 'model:scores', payload: modelScoreManager.getSnapshot() });
+            return;
+        }
+        if (data.type === 'media:register_session' && data.sessionId) {
+            if (!socket._mediaSessions) socket._mediaSessions = new Set();
+            socket._mediaSessions.add(String(data.sessionId));
+            return;
+        }
+        if (data.type === 'media:cleanup_temp' && data.sessionId) {
+            tempMediaService.cleanupSession(data.sessionId);
+            return;
+        }
+        if (data.type !== 'ping') {
+            wakeServer(data.type);
+        }
+
         if (data.type === 'chat:message' && data.prompt) {
             if (pipelineRunning) {
                 // Another task is actively running — queue this message instead of aborting
@@ -195,9 +400,9 @@ async function handleClientMessage(socket, rawText) {
             }
         }
         else if (data.type === 'chat:stop') {
-            // Clear the queue first so pending messages don't run after abort
+            // Clear the queue and invalidate currentRunId; aborting lets drainQueue exit cleanly
             messageQueue.length = 0;
-            pipelineRunning = false;
+            currentRunId += 1;
             if (activeAgentContext && activeAgentContext.abortController) {
                 console.log("[WebSocket] Explicit Stop Request received. Aborting active generation...");
                 activeAgentContext.abortController.abort();
@@ -211,6 +416,141 @@ async function handleClientMessage(socket, rawText) {
         }
         else if (data.type === 'ping') {
             sendWs(socket, { type: 'pong' });
+        }
+        // ── Local Whisper STT WebSocket Commands ─────────────────────────────
+        else if (data.type === 'stt:status') {
+            sendWs(socket, { type: 'stt:status', payload: sttService.getStatus() });
+        }
+        else if (data.type === 'stt:transcribe' && data.audio) {
+            const reqId = data.requestId || null;
+            sttService.transcribeBase64(data.audio, {
+                mimeType: data.mimeType || 'audio/webm',
+                workspaceDir: WORKSPACE_DIR,
+                language: data.language || null,
+            })
+                .then(res => {
+                    Logger.info(`[STT] Transcribed (${res.transcribeMs ?? 0}ms): "${(res.text || '').slice(0, 80)}"`);
+                    sendWs(socket, {
+                        type: 'stt:result',
+                        payload: {
+                            requestId: reqId,
+                            target: data.target || 'default',
+                            text: res.text || '',
+                            language: res.language || 'en',
+                            durationSec: res.durationSec || 0,
+                            transcribeMs: res.transcribeMs || 0,
+                        }
+                    });
+                })
+                .catch(err => {
+                    Logger.error(`[STT] Transcription error: ${err.message}`);
+                    sendWs(socket, {
+                        type: 'stt:error',
+                        payload: { requestId: reqId, target: data.target || 'default', error: err.message }
+                    });
+                });
+        }
+        // ── Neural TTS WebSocket Commands (edge-tts) ─────────────────────────
+        else if (data.type === 'tts:speak' && data.text) {
+            const reqId = data.requestId || null;
+            ttsService.synthesize(data.text, {
+                voice: data.voice || null,
+                rate: data.rate ?? 1.0,
+                pitch: data.pitch ?? 1.0,
+            })
+                .then(res => {
+                    Logger.info(`[TTS] Synthesized ${res.bytes} bytes (${res.voice}) in ${res.durationMs}ms`);
+                    sendWs(socket, {
+                        type: 'tts:audio',
+                        payload: {
+                            requestId: reqId,
+                            audio: res.audio,
+                            mimeType: res.mimeType || 'audio/mpeg',
+                            voice: res.voice,
+                            durationMs: res.durationMs,
+                        }
+                    });
+                })
+                .catch(err => {
+                    Logger.warn(`[TTS] Neural synthesis failed: ${err.message}`);
+                    sendWs(socket, {
+                        type: 'tts:error',
+                        payload: { requestId: reqId, error: err.message }
+                    });
+                });
+        }
+        // ── Visual Perception (Tier 5) WebSocket Commands ────────────────────
+        else if (data.type === 'vision:status') {
+            sendWs(socket, { type: 'vision:status', payload: visualContextManager.getStatus() });
+        }
+        else if (data.type === 'vision:start') {
+            const status = visualContextManager.start(data.options || {});
+            broadcastWs({ type: 'vision:status', payload: visualContextManager.getStatus() });
+            sendWs(socket, { type: 'vision:started', payload: status });
+        }
+        else if (data.type === 'vision:stop') {
+            const status = visualContextManager.stop({ deleteTemp: !!data.deleteTemp });
+            broadcastWs({ type: 'vision:status', payload: visualContextManager.getStatus() });
+            sendWs(socket, { type: 'vision:stopped', payload: status });
+        }
+        else if (data.type === 'vision:window') {
+            const activeWindow = await visualContextManager.detectActiveWindow();
+            sendWs(socket, { type: 'vision:window', payload: { activeWindow } });
+        }
+        else if (data.type === 'vision:capture') {
+            visualContextManager.captureOnly(WORKSPACE_DIR, { explicit: true, ...(data.options || {}) })
+                .then(({ screenshot, activeWindow }) => {
+                    sendWs(socket, { type: 'vision:capture_done', payload: { screenshot, activeWindow } });
+                })
+                .catch(err => {
+                    sendWs(socket, { type: 'vision:error', payload: { error: err.message } });
+                });
+        }
+        else if (data.type === 'vision:ocr') {
+            visualContextManager.runOcrOnly(WORKSPACE_DIR, { explicit: true, ...(data.options || {}) })
+                .catch(err => {
+                    sendWs(socket, { type: 'vision:error', payload: { error: err.message } });
+                });
+        }
+        else if (data.type === 'vision:analyze') {
+            visualContextManager.analyze(WORKSPACE_DIR, {
+                explicit: true,
+                question: data.question || '',
+                includeVision: data.includeVision !== false,
+                ...(data.options || {}),
+            }).catch(err => {
+                sendWs(socket, { type: 'vision:error', payload: { error: err.message } });
+            });
+        }
+        // ── Desktop Control (P2) WebSocket Commands ──────────────────────────
+        else if (data.type === 'desktop:status') {
+            sendWs(socket, { type: 'desktop:status', payload: desktopController.getStatus() });
+        }
+        else if (data.type === 'desktop:enable') {
+            const status = desktopController.enable(data.options || {});
+            broadcastWs({ type: 'desktop:status', payload: status });
+        }
+        else if (data.type === 'desktop:disable') {
+            const status = desktopController.disable();
+            broadcastWs({ type: 'desktop:status', payload: status });
+        }
+        else if (data.type === 'desktop:set_policy') {
+            const status = desktopController.setPolicy(data.policy || {});
+            broadcastWs({ type: 'desktop:status', payload: status });
+        }
+        else if (data.type === 'desktop:uia') {
+            desktopController.uiAutomation.getActiveWindowElements()
+                .then(res => sendWs(socket, { type: 'desktop:uia_result', payload: res }))
+                .catch(err => sendWs(socket, { type: 'desktop:error', payload: { error: err.message } }));
+        }
+        else if (data.type === 'desktop:approve' && data.actionId) {
+            desktopController.approve(data.actionId)
+                .then(res => sendWs(socket, { type: 'desktop:approve_done', payload: { success: true, ...res } }))
+                .catch(err => sendWs(socket, { type: 'desktop:error', payload: { error: err.message } }));
+        }
+        else if (data.type === 'desktop:reject' && data.actionId) {
+            const res = desktopController.reject(data.actionId);
+            sendWs(socket, { type: 'desktop:reject_done', payload: res });
         }
         else if (data.type === 'settings:update_workspace' && data.path) {
             WORKSPACE_DIR = path.resolve(data.path);
@@ -421,9 +761,8 @@ async function handleClientMessage(socket, rawText) {
 function decodeWsFrame(buf) {
     if (buf.length < 2) return null;
     const firstByte = buf[0];
+    const fin = (firstByte & 0x80) !== 0;
     const opcode = firstByte & 0x0f;
-    
-    if (opcode === 8) return { type: 'close', length: 2 };
     
     const secondByte = buf[1];
     const isMasked = (secondByte & 0x80) !== 0;
@@ -458,10 +797,16 @@ function decodeWsFrame(buf) {
     } else {
         buf.copy(data, 0, offset, offset + payloadLen);
     }
+
+    if (opcode === 8) return { type: 'close', fin: true, opcode, raw: data, length: offset + payloadLen };
+    if (opcode === 9) return { type: 'ws_ping', fin: true, opcode, raw: data, length: offset + payloadLen };
+    if (opcode === 10) return { type: 'ws_pong', fin: true, opcode, raw: data, length: offset + payloadLen };
     
     return {
-        type: opcode === 1 ? 'text' : 'binary',
-        payload: data.toString('utf8'),
+        type: opcode === 0 ? 'continuation' : (opcode === 1 ? 'text' : 'binary'),
+        fin,
+        opcode,
+        raw: data,
         length: offset + payloadLen
     };
 }
@@ -485,10 +830,155 @@ function startDashboard() {
         }
 
         const urlPath = req.url.split('?')[0];
+        const remoteAddr = req.socket?.remoteAddress || '';
+        const isLoopback = remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1';
+
+        const readJsonBody = () => new Promise((resolve) => {
+            let body = '';
+            req.on('data', chunk => {
+                body += chunk;
+                if (body.length > 64 * 1024) {
+                    req.destroy();
+                    resolve({});
+                }
+            });
+            req.on('end', () => {
+                try { resolve(body ? JSON.parse(body) : {}); }
+                catch { resolve({}); }
+            });
+            req.on('error', () => resolve({}));
+        });
+
+        if (urlPath === '/__internal/health' && isLoopback) {
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ ok: true, sleeping: serverSleeping, pid: process.pid }));
+            return;
+        }
+        if (urlPath === '/__internal/shutdown' && req.method === 'POST' && isLoopback) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+            gracefulExitForSleep('supervisor_http_shutdown');
+            return;
+        }
+
+        if (urlPath === '/api/media/capabilities') {
+            const caps = await tempMediaService.detectCapabilities();
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify(caps));
+            return;
+        }
+
+        if (urlPath === '/api/media/extract' && req.method === 'POST') {
+            try {
+                const body = await readJsonBody();
+                const result = await tempMediaService.extractVideo(body.url, {
+                    sessionId: body.sessionId || 'default',
+                    title: body.title || 'video',
+                });
+                res.writeHead(result.success ? 200 : 422, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify(result));
+            } catch (err) {
+                res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ success: false, error: err.message }));
+            }
+            return;
+        }
+
+        if (urlPath === '/api/media/cleanup' && req.method === 'POST') {
+            const body = await readJsonBody();
+            const removed = body.id
+                ? (tempMediaService.deleteItem(body.id) ? 1 : 0)
+                : (body.sessionId ? tempMediaService.cleanupSession(body.sessionId) : 0);
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ ok: true, removed }));
+            return;
+        }
+
+        if (urlPath.startsWith('/api/media/temp/')) {
+            const parts = urlPath.slice('/api/media/temp/'.length).split('/').filter(Boolean);
+            const [sessionId, itemId] = parts;
+            if (req.method === 'DELETE' && itemId) {
+                const deleted = tempMediaService.deleteItem(itemId);
+                res.writeHead(deleted ? 200 : 404, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: deleted }));
+                return;
+            }
+            const entry = tempMediaService.getItem(sessionId, itemId);
+            if (!entry) {
+                res.writeHead(404, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: 'Temp media not found or already deleted.' }));
+                return;
+            }
+            const searchParams = new URL(req.url, `http://${req.headers.host || 'localhost'}`).searchParams;
+            const isDownload = searchParams.get('download') === '1';
+            const totalSize = entry.size;
+            const baseHeaders = {
+                'Content-Type': entry.mimeType,
+                'Accept-Ranges': 'bytes',
+                'Cache-Control': 'no-store',
+                'Access-Control-Allow-Origin': '*',
+            };
+            if (isDownload) {
+                baseHeaders['Content-Disposition'] = `attachment; filename="${entry.filename}"`;
+                baseHeaders['Content-Length'] = totalSize;
+                res.writeHead(200, baseHeaders);
+                fs.createReadStream(entry.filePath).pipe(res);
+                return;
+            }
+            const range = req.headers.range;
+            if (range) {
+                const match = /bytes=(\d*)-(\d*)/.exec(range);
+                const start = match && match[1] ? parseInt(match[1], 10) : 0;
+                const end = match && match[2] ? Math.min(totalSize - 1, parseInt(match[2], 10)) : totalSize - 1;
+                if (start >= totalSize || end < start) {
+                    res.writeHead(416, { 'Content-Range': `bytes */${totalSize}` });
+                    res.end();
+                    return;
+                }
+                res.writeHead(206, {
+                    ...baseHeaders,
+                    'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+                    'Content-Length': (end - start) + 1,
+                });
+                fs.createReadStream(entry.filePath, { start, end }).pipe(res);
+            } else {
+                res.writeHead(200, { ...baseHeaders, 'Content-Length': totalSize });
+                fs.createReadStream(entry.filePath).pipe(res);
+            }
+            return;
+        }
 
         if (urlPath === '/' || urlPath === '/index.html') {
             res.writeHead(200, { 'Content-Type': 'text/html' });
             fs.createReadStream(DASH_PATH).pipe(res);
+        } else if (urlPath.startsWith('/vision-temp/')) {
+            try {
+                const fileName = path.basename(decodeURIComponent(urlPath.slice(13)));
+                const tempDir = path.resolve(visualContextManager.screenCapture.getTempDir(WORKSPACE_DIR));
+                const targetPath = path.resolve(tempDir, fileName);
+                const rel = path.relative(tempDir, targetPath);
+                if (rel.startsWith('..') || path.isAbsolute(rel)) {
+                    res.writeHead(403);
+                    res.end('Access Denied');
+                    return;
+                }
+                if (fs.existsSync(targetPath) && fs.statSync(targetPath).isFile()) {
+                    const ext = path.extname(targetPath).toLowerCase();
+                    const contentType = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
+                    res.writeHead(200, {
+                        'Content-Type': contentType,
+                        'Cache-Control': 'no-store',
+                        'Access-Control-Allow-Origin': '*',
+                    });
+                    fs.createReadStream(targetPath).pipe(res);
+                } else {
+                    res.writeHead(404);
+                    res.end('Capture Not Found');
+                }
+            } catch (err) {
+                res.writeHead(500);
+                res.end(`Vision temp error: ${err.message}`);
+            }
         } else if (urlPath.startsWith('/workspace/')) {
             // Serve files from the workspace directory securely
             try {
@@ -515,12 +1005,20 @@ function startDashboard() {
                 if (fs.existsSync(finalPath) && fs.statSync(finalPath).isFile()) {
                     const ext = path.extname(finalPath).toLowerCase();
                     let contentType = 'application/octet-stream';
-                    let headers = {};
+                    let headers = {
+                        'Access-Control-Allow-Origin': '*',
+                        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+                        'Access-Control-Allow-Headers': '*'
+                    };
                     
                     if (ext === '.png') contentType = 'image/png';
                     else if (ext === '.jpg' || ext === '.jpeg') contentType = 'image/jpeg';
                     else if (ext === '.gif') contentType = 'image/gif';
                     else if (ext === '.svg') contentType = 'image/svg+xml';
+                    else if (ext === '.docx') contentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+                    else if (ext === '.pdf') contentType = 'application/pdf';
+                    else if (ext === '.md') contentType = 'text/markdown';
+                    else if (ext === '.txt') contentType = 'text/plain';
                     
                     headers['Content-Type'] = contentType;
                     
@@ -541,29 +1039,88 @@ function startDashboard() {
             }
         } else if (urlPath === '/proxy') {
             try {
-                const searchParams = new URL(req.url, `http://${req.headers.host}`).searchParams;
+                const searchParams = new URL(req.url, `http://${req.headers.host || 'localhost'}`).searchParams;
                 const targetUrl = searchParams.get('url');
+                const downloadMode = searchParams.get('download') === '1';
                 if (!targetUrl) {
-                    res.writeHead(400);
-                    res.end('Missing url parameter');
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'Missing url parameter' }));
                     return;
                 }
-                const proxyRes = await fetch(targetUrl, {
-                    headers: {
-                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-                        'Referer': ''
+                let parsed;
+                try {
+                    parsed = new URL(targetUrl);
+                } catch {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'Invalid URL' }));
+                    return;
+                }
+                if (!['http:', 'https:'].includes(parsed.protocol)) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'Unsupported protocol' }));
+                    return;
+                }
+                const hostLow = parsed.hostname.toLowerCase();
+                if (hostLow === 'localhost' || hostLow === '127.0.0.1' || hostLow === '::1' || /^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hostLow)) {
+                    res.writeHead(403, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'Blocked private host' }));
+                    return;
+                }
+
+                const tryFetchImage = async (referer = '') => {
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => controller.abort(), 8000);
+                    try {
+                        const headers = {
+                            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                            'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+                        };
+                        if (referer) headers['Referer'] = referer;
+                        return await fetch(targetUrl, { headers, signal: controller.signal });
+                    } finally {
+                        clearTimeout(timer);
                     }
-                });
-                const contentType = proxyRes.headers.get('content-type') || 'application/octet-stream';
-                res.writeHead(200, {
-                    'Content-Type': contentType,
-                    'Access-Control-Allow-Origin': '*'
-                });
+                };
+
+                let proxyRes = await tryFetchImage('');
+                if (!proxyRes.ok && (proxyRes.status === 401 || proxyRes.status === 403)) {
+                    proxyRes = await tryFetchImage(`${parsed.origin}/`);
+                }
+                if (!proxyRes.ok) {
+                    res.writeHead(502, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+                    res.end(JSON.stringify({ error: `Upstream HTTP ${proxyRes.status}` }));
+                    return;
+                }
+
+                const contentType = (proxyRes.headers.get('content-type') || '').toLowerCase();
+                const isImageMime = contentType.startsWith('image/');
+                const looksUnsupportedInBrowser = /image\/(tiff|x-tiff|heic|heif|jxl)/i.test(contentType);
+                if (!isImageMime) {
+                    res.writeHead(502, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+                    res.end(JSON.stringify({ error: `Not an image (${contentType || 'unknown'})` }));
+                    return;
+                }
+                if (looksUnsupportedInBrowser && !downloadMode) {
+                    res.writeHead(415, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+                    res.end(JSON.stringify({ error: `Unsupported browser image format: ${contentType}` }));
+                    return;
+                }
+
                 const arrayBuffer = await proxyRes.arrayBuffer();
+                const respHeaders = {
+                    'Content-Type': contentType,
+                    'Cache-Control': 'public, max-age=300',
+                    'Access-Control-Allow-Origin': '*',
+                };
+                if (downloadMode) {
+                    const baseName = path.basename(parsed.pathname) || 'image';
+                    respHeaders['Content-Disposition'] = `attachment; filename="${baseName.replace(/[^a-zA-Z0-9._-]/g, '_')}"`;
+                }
+                res.writeHead(200, respHeaders);
                 res.end(Buffer.from(arrayBuffer));
             } catch (err) {
-                res.writeHead(500);
-                res.end(`Proxy error: ${err.message}`);
+                res.writeHead(502, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+                res.end(JSON.stringify({ error: `Proxy error: ${err.message}` }));
             }
         } else {
             const filePath = path.join(DASH_DIR, urlPath);
@@ -600,48 +1157,58 @@ function startDashboard() {
         socket.resume();
 
         let socketBuf = Buffer.alloc(0);
+        let fragChunks = [];
+        let fragOpcode = null;
+
         socket.on('data', (chunk) => {
-            console.log(`[WebSocket] TCP data chunk received, size: ${chunk.length} bytes`);
             socketBuf = Buffer.concat([socketBuf, chunk]);
             while (true) {
                 const frame = decodeWsFrame(socketBuf);
-                if (!frame) {
-                    console.log(`[WebSocket] Incomplete frame in buffer, remaining size: ${socketBuf.length} bytes`);
-                    break;
-                }
-                
-                console.log(`[WebSocket] Frame decoded successfully, type: ${frame.type}, size: ${frame.length} bytes`);
+                if (!frame) break;
+                socketBuf = socketBuf.slice(frame.length);
+
                 if (frame.type === 'close') {
                     wsClients.delete(socket);
                     socket.end();
                     break;
                 }
-                
-                if (frame.type === 'text') {
-                    handleClientMessage(socket, frame.payload);
+                if (frame.type === 'ws_ping' || frame.type === 'ws_pong') {
+                    continue;
                 }
-                
-                socketBuf = socketBuf.slice(frame.length);
+
+                if (frame.opcode === 1 || frame.opcode === 2) {
+                    if (frame.fin) {
+                        if (frame.opcode === 1) handleClientMessage(socket, frame.raw.toString('utf8'));
+                    } else {
+                        fragOpcode = frame.opcode;
+                        fragChunks = [frame.raw];
+                    }
+                } else if (frame.opcode === 0 && fragOpcode !== null) {
+                    fragChunks.push(frame.raw);
+                    if (frame.fin) {
+                        const fullBuf = Buffer.concat(fragChunks);
+                        const doneOpcode = fragOpcode;
+                        fragChunks = [];
+                        fragOpcode = null;
+                        if (doneOpcode === 1) handleClientMessage(socket, fullBuf.toString('utf8'));
+                    }
+                }
             }
         });
 
         const handleClientDisconnect = () => {
             wsClients.delete(socket);
+            if (socket._mediaSessions) {
+                for (const sid of socket._mediaSessions) {
+                    tempMediaService.cleanupSession(sid);
+                }
+                socket._mediaSessions.clear();
+            }
             if (activeProcesses.has(socket)) {
                 try { activeProcesses.get(socket).kill(); } catch (e) {}
                 activeProcesses.delete(socket);
             }
             if (activeAgentSocket === socket) {
-                if (activeAgentContext && activeAgentContext.abortController) {
-                    console.log("[WebSocket] Active client disconnected. Aborting active generation...");
-                    activeAgentContext.abortController.abort();
-                }
-                activeAgentContext = null;
-                activeAgentSocket = null;
-            } else if (wsClients.size === 0 && activeAgentContext && activeAgentContext.abortController) {
-                console.log("[WebSocket] No clients connected. Aborting active generation...");
-                activeAgentContext.abortController.abort();
-                activeAgentContext = null;
                 activeAgentSocket = null;
             }
         };
@@ -672,7 +1239,12 @@ function startDashboard() {
                     name: p.name,
                     description: p.description,
                     schema: p.schema || {}
-                }))
+                })),
+                visionStatus: visualContextManager.getStatus(),
+                desktopStatus: desktopController.getStatus(),
+                sttStatus: sttService.getStatus(),
+                ttsStatus: ttsService.getStatus(),
+                modelScores: modelScoreManager.getSnapshot()
             }
         });
 
@@ -692,8 +1264,9 @@ function startDashboard() {
         }
     });
 
+    activeHttpServer = server;
     server.listen(WS_PORT, () => {
-        Logger.info(`@ Dashboard: http://localhost:${WS_PORT}`);
+        Logger.info(`@ Dashboard: http://localhost:${WS_PORT}${ARIA_SUPERVISED ? ' (supervised worker)' : ''}`);
     });
 }
 
@@ -853,16 +1426,25 @@ async function startServer() {
         '\x1b[1m\x1b[96m🚀  Aria AI Backend Server  v2.0\x1b[0m',
         '\x1b[2m  Structured Pipeline · Web UI Chat Workspace\x1b[0m',
         '',
-        `  🔵 Router   : llama3.2:1b`,
-        `  🟢 Reactive  : llama3:latest  (streaming)`,
-        `  🟡 Complex   : qwen2.5-coder:7b`,
-        `  🟠 Verify    : codellama:latest`,
+        `  🔵 Router   : poolside/laguna-xs-2.1`,
+        `  🟢 Reactive  : nvidia/nemotron-3.5-lightning-30b-a3b (SSE stream)`,
+        `  🟡 Complex   : qwen/qwen4-35b-a3b`,
+        `  🟠 Verify    : qwen/qwen4-35b-a3b`,
+        `  👁️  Vision    : nvidia/nemotron-3.5-super-vl-120b-a12b + WinOCR`,
         `  🌐 Dashboard : http://localhost:4200`,
         `  📁 Workspace : ${WORKSPACE_DIR}`,
     ]);
 
     // Start dashboard server
     startDashboard();
+
+    // Warm up local faster-whisper STT & edge-tts workers asynchronously
+    sttService.ensureStarted().catch(err => {
+        Logger.warn(`[STT] Background warmup skipped: ${err.message}`);
+    });
+    ttsService.ensureStarted().catch(err => {
+        Logger.warn(`[TTS] Background warmup skipped: ${err.message}`);
+    });
 }
 
 startServer();

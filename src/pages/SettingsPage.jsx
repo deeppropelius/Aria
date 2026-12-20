@@ -22,18 +22,18 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
     const [voiceRate, setVoiceRate] = useState(profile?.preferences?.voiceRate ?? 1.0);
     const [voicePitch, setVoicePitch] = useState(profile?.preferences?.voicePitch ?? 1.0);
 
-    const [routerModel, setRouterModel] = useState(profile?.agent_models?.ROUTER || 'llama3.2:1b');
-    const [reactiveModel, setReactiveModel] = useState(profile?.agent_models?.REACTIVE || 'llama3:latest');
-    const [complexModelName, setComplexModelName] = useState(profile?.agent_models?.COMPLEX || 'qwen2.5-coder:7b');
-    const [verifyModelName, setVerifyModelName] = useState(profile?.agent_models?.VERIFY || 'codellama:latest');
+    const [routerModel, setRouterModel] = useState(profile?.agent_models?.ROUTER || 'poolside/laguna-xs-2.1');
+    const [reactiveModel, setReactiveModel] = useState(profile?.agent_models?.REACTIVE || 'nvidia/nemotron-3.5-lightning-30b-a3b');
+    const [complexModelName, setComplexModelName] = useState(profile?.agent_models?.COMPLEX || 'qwen/qwen4-35b-a3b');
+    const [verifyModelName, setVerifyModelName] = useState(profile?.agent_models?.VERIFY || 'bigcode/starcoder2-15b');
  
     useEffect(() => {
         if (profile?.agent_models) {
             setTimeout(() => {
-                setRouterModel(profile.agent_models.ROUTER || 'llama3.2:1b');
-                setReactiveModel(profile.agent_models.REACTIVE || 'llama3:latest');
-                setComplexModelName(profile.agent_models.COMPLEX || 'qwen2.5-coder:7b');
-                setVerifyModelName(profile.agent_models.VERIFY || 'codellama:latest');
+                setRouterModel(profile.agent_models.ROUTER || 'poolside/laguna-xs-2.1');
+                setReactiveModel(profile.agent_models.REACTIVE || 'nvidia/nemotron-3.5-lightning-30b-a3b');
+                setComplexModelName(profile.agent_models.COMPLEX || 'qwen/qwen4-35b-a3b');
+                setVerifyModelName(profile.agent_models.VERIFY || 'bigcode/starcoder2-15b');
             }, 0);
         }
     }, [profile]);

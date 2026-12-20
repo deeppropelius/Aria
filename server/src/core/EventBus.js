@@ -41,6 +41,22 @@ export const AGENT_EVENTS = {
     LOOP_RESET:          'system:loop_reset',
     PROFILE_UPDATED:     'system:profile_updated',
     WS_CLIENT_CONNECTED: 'system:ws_connected',
+
+    // Visual Perception (Tier 5)
+    VISION_STARTED:      'vision:started',
+    VISION_STOPPED:      'vision:stopped',
+    VISION_CAPTURED:     'vision:captured',
+    VISION_OCR:          'vision:ocr',
+    VISION_RESULT:       'vision:result',
+    VISION_WINDOW:       'vision:window',
+    VISION_ERROR:        'vision:error',
+
+    // Desktop Control (P2 Visual Action Grounding)
+    DESKTOP_STATUS:      'desktop:status',
+    DESKTOP_PENDING:     'desktop:confirm_required',
+    DESKTOP_EXECUTING:   'desktop:executing',
+    DESKTOP_DONE:        'desktop:executed',
+    DESKTOP_REJECTED:    'desktop:rejected',
 };
 
 class EventBus {

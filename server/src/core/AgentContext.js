@@ -52,6 +52,7 @@ export class AgentContext {
         this.workspaceSnapshot = opts.workspaceSnapshot || '';
         this.contextHeader     = '';
         this.indiaContext      = '';
+        this.visualContext     = opts.visualContext     || null;
 
         // ── Router Stage ──────────────────────────────────────────────────
         /** @type {RouteDecision|null} */
@@ -60,6 +61,7 @@ export class AgentContext {
 
         // ── Execution Stage ───────────────────────────────────────────────
         /** @type {ExecutionResult|null} */
+        this.executionPolicy   = opts.executionPolicy   || 'policy';
         this.executionResult   = null;
         this.createdFiles      = new Set();
         this.planExists        = false;
@@ -107,6 +109,15 @@ export class AgentContext {
             } : null,
             toolCalls:    this.toolCallHistory,
             steps:        this.trace,
+            visualSummary: this.visualContext ? {
+                activeWindow: this.visualContext.activeWindow ? {
+                    application: this.visualContext.activeWindow.application,
+                    title: this.visualContext.activeWindow.title,
+                } : null,
+                screenshotId: this.visualContext.screenshot?.id || null,
+                ocrChars: this.visualContext.ocr?.text?.length || 0,
+                visionModel: this.visualContext.vision?.model || null,
+            } : null,
             finalOutput:  this.finalOutput,
             error:        this.error
         };

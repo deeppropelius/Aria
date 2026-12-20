@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
+import { Moon } from 'lucide-react';
 import Navbar from './components/Navbar';
 import OrbPage from './pages/OrbPage';
 import ChatPage from './pages/ChatPage';
@@ -6,6 +7,7 @@ import WorkbenchPage from './pages/WorkbenchPage';
 import HistoryPage from './pages/HistoryPage';
 import SettingsPage from './pages/SettingsPage';
 import LogTerminal from './components/LogTerminal';
+import SleepClock from './components/SleepClock';
 import './index.css';
 
 if (typeof window !== 'undefined') {
@@ -19,6 +21,10 @@ function App() {
     const [logs, setLogs] = useState([]);
     const [workspaceDir, setWorkspaceDir] = useState('');
     const [installedModels, setInstalledModels] = useState([]);
+    const [visionStatus, setVisionStatus] = useState({ enabled: false, paused: false, latestWindow: null, latestContext: null });
+    const [desktopStatus, setDesktopStatus] = useState({ enabled: false, requireConfirmation: true, pending: [] });
+    const [pendingAction, setPendingAction] = useState(null);
+    const [modelScores, setModelScores] = useState({ scores: [], updatedAt: null });
     const [profile, setProfile] = useState({
         user_name: 'Deep Rajput',
         operating_system: 'Windows',
@@ -67,13 +73,19 @@ function App() {
         return sessions[0].id;
     });
 
+    const activeSessionIdRef = useRef(activeSessionId);
+    useEffect(() => {
+        activeSessionIdRef.current = activeSessionId;
+    }, [activeSessionId]);
+
     const activeSession = sessions.find(s => s.id === activeSessionId) || sessions[0];
     const messages = activeSession.messages;
 
     const setMessages = (update) => {
+        const currentActiveId = activeSessionIdRef.current;
         setSessions(prev => {
             const updated = prev.map(s => {
-                if (s.id === activeSessionId) {
+                if (s.id === currentActiveId) {
                     const newMessages = typeof update === 'function' ? update(s.messages) : update;
                     let title = s.title;
                     if (s.title === 'Welcome Chat' || s.title === 'New Chat') {
@@ -353,10 +365,21 @@ function App() {
                 }
             };
 
-            ws.onclose = () => {
+            ws.onclose = async () => {
                 console.log("[WebSocket] Connection closed");
                 setConnected(false);
                 clearInterval(heartbeatInterval);
+                if (isSleepingRef.current) {
+                    setServerSleeping(true);
+                    return;
+                }
+                const sup = await fetchSupervisorStatus();
+                if (sup?.sleeping) {
+                    setIsSleeping(true);
+                    setServerSleeping(true);
+                    setServerStopped(true);
+                    return;
+                }
                 reconnectTimeout = setTimeout(connect, 2000);
             };
 
@@ -370,6 +393,15 @@ function App() {
                         if (evt.payload.workspaceDir) setWorkspaceDir(evt.payload.workspaceDir);
                         if (evt.payload.profile) setProfile(evt.payload.profile);
                         if (evt.payload.installedModels) setInstalledModels(evt.payload.installedModels);
+                        if (evt.payload.visionStatus) setVisionStatus(evt.payload.visionStatus);
+                        if (evt.payload.desktopStatus) {
+                            setDesktopStatus(evt.payload.desktopStatus);
+                            const pend = evt.payload.desktopStatus.pending || [];
+                            if (pend.length > 0) setPendingAction(pend[pend.length - 1]);
+                        }
+                        if (evt.payload.modelScores) {
+                            setModelScores(evt.payload.modelScores);
+                        }
                         if (evt.payload.plugins) {
                             window.aria_synced_plugins = evt.payload.plugins;
                             window.dispatchEvent(new CustomEvent('system:sync_data', { detail: evt.payload }));
@@ -503,17 +535,19 @@ function App() {
                         // Finalize current ai pending message, setting text if not streamed
                         setMessages(prev => prev.map(m => m.id === 'ai-pending' ? {
                             ...m,
-                            text: m.text || evt.payload?.output || '',
+                            text: m.text || evt.payload?.output || 'Response delivered.',
                             id: Date.now() + Math.random(), // assign stable ID
                             logs: [...activeMessageLogsRef.current]
                         } : m));
                     }
                     else if (evt.type === 'system:error') {
                         setStage('exec', `Error: ${evt.payload.error}`, 'error');
+                        setStage('reflect', `Error`, 'error');
+                        setStage('output', `Failed`, 'error');
                         setMessages(prev => prev.map(m => m.id === 'ai-pending' ? {
                             ...m,
                             id: Date.now() + Math.random(),
-                            text: m.text + `\n\n[Pipeline Error]: ${evt.payload.error}`,
+                            text: (m.text ? m.text + '\n\n' : '') + `[Pipeline Error]: ${evt.payload.error}`,
                             logs: [...activeMessageLogsRef.current]
                         } : m));
                     }
@@ -538,8 +572,66 @@ function App() {
                     else if (evt.type === 'workbench:execute_done') {
                         window.dispatchEvent(new CustomEvent('workbench:execute_done', { detail: evt.payload }));
                     }
+                    else if (evt.type === 'vision:status') {
+                        setVisionStatus(evt.payload);
+                        window.dispatchEvent(new CustomEvent('vision:status', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'vision:window') {
+                        window.dispatchEvent(new CustomEvent('vision:window', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'vision:captured' || evt.type === 'vision:capture_done') {
+                        window.dispatchEvent(new CustomEvent('vision:captured', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'vision:ocr') {
+                        window.dispatchEvent(new CustomEvent('vision:ocr', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'vision:result') {
+                        setVisionStatus(prev => ({ ...prev, latestContext: evt.payload, latestWindow: evt.payload.activeWindow || prev.latestWindow }));
+                        window.dispatchEvent(new CustomEvent('vision:result', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'vision:error') {
+                        window.dispatchEvent(new CustomEvent('vision:error', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'stt:result') {
+                        window.dispatchEvent(new CustomEvent('stt:result', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'stt:error') {
+                        window.dispatchEvent(new CustomEvent('stt:error', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'tts:audio') {
+                        window.dispatchEvent(new CustomEvent('tts:audio', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'tts:error') {
+                        window.dispatchEvent(new CustomEvent('tts:error', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'desktop:status') {
+                        setDesktopStatus(evt.payload);
+                        window.dispatchEvent(new CustomEvent('desktop:status', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'desktop:confirm_required') {
+                        setPendingAction(evt.payload);
+                        window.dispatchEvent(new CustomEvent('desktop:confirm_required', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'desktop:executed' || evt.type === 'desktop:rejected' || evt.type === 'desktop:approve_done' || evt.type === 'desktop:reject_done') {
+                        setPendingAction(null);
+                        window.dispatchEvent(new CustomEvent('desktop:done', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'desktop:uia_result') {
+                        window.dispatchEvent(new CustomEvent('desktop:uia_result', { detail: evt.payload }));
+                    }
+                    else if (evt.type === 'desktop:error') {
+                        window.dispatchEvent(new CustomEvent('desktop:error', { detail: evt.payload }));
+                    }
                     else if (evt.type === 'system:profile_updated') {
                         if (evt.payload.profile) setProfile(evt.payload.profile);
+                    }
+                    else if (evt.type === 'system:sleep_state') {
+                        const isNowSleeping = Boolean(evt.payload?.sleeping);
+                        setServerSleeping(isNowSleeping);
+                        if (evt.payload?.processStopped) setServerStopped(true);
+                    }
+                    else if (evt.type === 'model:scores' && evt.payload) {
+                        setModelScores(evt.payload);
                     }
                     else if (evt.type === 'chat:queued') {
                         // User sent a message while a generation was running — show queued notice
@@ -594,13 +686,165 @@ function App() {
         };
     }, []);
 
+    const sendWsCommand = (payload) => {
+        if (!connected || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+        wsRef.current.send(JSON.stringify(payload));
+    };
+
+    const toggleVision = () => sendWsCommand(
+        visionStatus?.enabled
+            ? { type: 'vision:stop', deleteTemp: false }
+            : { type: 'vision:start', options: { allowCloudVision: true, allowCloudOcr: true } }
+    );
+
+    const toggleDesktop = () => sendWsCommand(
+        desktopStatus?.enabled
+            ? { type: 'desktop:disable' }
+            : { type: 'desktop:enable', options: { requireConfirmation: desktopStatus?.requireConfirmation ?? true } }
+    );
+
+    const togglePermissionPolicy = (explicitVal) => {
+        const nextConfirm = typeof explicitVal === 'boolean'
+            ? explicitVal
+            : !(desktopStatus?.requireConfirmation ?? true);
+        sendWsCommand({ type: 'desktop:set_policy', policy: { requireConfirmation: nextConfirm } });
+    };
+
+    const [navCollapsed, setNavCollapsed] = useState(() => {
+        try { return localStorage.getItem('aria_nav_collapsed') === '1'; } catch { return false; }
+    });
+    const [isSleeping, setIsSleeping] = useState(false);
+    const [serverSleeping, setServerSleeping] = useState(false);
+    const [serverStopped, setServerStopped] = useState(false);
+    const [wakingServer, setWakingServer] = useState(false);
+    const isSleepingRef = useRef(false);
+    const idleTimerRef = useRef(null);
+
+    useEffect(() => {
+        isSleepingRef.current = isSleeping;
+    }, [isSleeping]);
+
+    const getServerHttpBase = () => {
+        const isDev = window.location.hostname === 'localhost' && window.location.port !== '4200';
+        return isDev ? 'http://localhost:4200' : '';
+    };
+
+    const fetchSupervisorStatus = async () => {
+        try {
+            const res = await fetch(`${getServerHttpBase()}/__supervisor/status`, { cache: 'no-store' });
+            if (!res.ok) return null;
+            return await res.json();
+        } catch {
+            return null;
+        }
+    };
+
+    // On page load, detect if supervisor already has the server stopped/sleeping
+    useEffect(() => {
+        fetchSupervisorStatus().then((sup) => {
+            if (sup?.sleeping) {
+                setIsSleeping(true);
+                setServerSleeping(true);
+                setServerStopped(true);
+            }
+        });
+    }, []);
+
+    const enterSleepMode = async (reason = 'manual') => {
+        setIsSleeping(true);
+        isSleepingRef.current = true;
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            try { wsRef.current.send(JSON.stringify({ type: 'system:sleep', reason })); } catch {}
+        }
+        try {
+            const res = await fetch(`${getServerHttpBase()}/__supervisor/sleep`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ reason }),
+            });
+            if (res.ok) {
+                setServerSleeping(true);
+                setServerStopped(true);
+            }
+        } catch {
+            // Running without supervisor (direct mode) — WS sleep handles low-power mode
+        }
+    };
+
+    const wakeFromSleep = async () => {
+        if (wakingServer) return;
+        setWakingServer(true);
+        let wokeViaSupervisor = false;
+        try {
+            const res = await fetch(`${getServerHttpBase()}/__supervisor/wake`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+            });
+            if (res.ok) {
+                wokeViaSupervisor = true;
+            }
+        } catch {
+            // Direct mode without supervisor
+        }
+        setIsSleeping(false);
+        isSleepingRef.current = false;
+        setServerSleeping(false);
+        setServerStopped(false);
+        setWakingServer(false);
+        if (wokeViaSupervisor || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+            window.dispatchEvent(new CustomEvent('system:reconnect_ws'));
+        } else {
+            try { wsRef.current.send(JSON.stringify({ type: 'system:wake' })); } catch {}
+        }
+    };
+
+    // Idle detector: after 5 min (or localStorage aria_sleep_timeout_ms), sleep app + backend
+    useEffect(() => {
+        if (isSleeping) return;
+        const getTimeout = () => {
+            try {
+                const raw = Number(localStorage.getItem('aria_sleep_timeout_ms'));
+                if (Number.isFinite(raw) && raw >= 15_000) return raw;
+            } catch {}
+            return 5 * 60_000;
+        };
+        const resetTimer = () => {
+            clearTimeout(idleTimerRef.current);
+            idleTimerRef.current = setTimeout(() => {
+                enterSleepMode('idle');
+            }, getTimeout());
+        };
+        const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'];
+        events.forEach(ev => window.addEventListener(ev, resetTimer, { passive: true }));
+        resetTimer();
+        return () => {
+            clearTimeout(idleTimerRef.current);
+            events.forEach(ev => window.removeEventListener(ev, resetTimer));
+        };
+    }, [isSleeping]);
+
+    const toggleNavCollapsed = () => {
+        setNavCollapsed(prev => {
+            const next = !prev;
+            try { localStorage.setItem('aria_nav_collapsed', next ? '1' : '0'); } catch {}
+            return next;
+        });
+    };
+
     return (
-        <div className="app-workspace-layout">
+        <div className={`app-workspace-layout${navCollapsed ? ' nav-collapsed' : ''}`}>
             <Navbar
                 activePage={activePage}
                 setActivePage={setActivePage}
                 connected={connected}
                 workspaceDir={workspaceDir}
+                visionStatus={visionStatus}
+                onToggleVision={toggleVision}
+                desktopStatus={desktopStatus}
+                onToggleDesktop={toggleDesktop}
+                onTogglePermission={togglePermissionPolicy}
+                collapsed={navCollapsed}
+                onToggleCollapse={toggleNavCollapsed}
             />
 
             <main className="main-content-viewport">
@@ -613,6 +857,8 @@ function App() {
                         profile={profile}
                         orbSentPrompt={orbSentPrompt}
                         setOrbSentPrompt={setOrbSentPrompt}
+                        desktopStatus={desktopStatus}
+                        onTogglePermission={togglePermissionPolicy}
                     />
                 )}
                 {activePage === 'chat' && (
@@ -626,6 +872,11 @@ function App() {
                         createNewSession={createNewSession}
                         changeActiveSession={changeActiveSession}
                         deleteSession={deleteSession}
+                        visionStatus={visionStatus}
+                        desktopStatus={desktopStatus}
+                        onToggleVision={toggleVision}
+                        onToggleDesktop={toggleDesktop}
+                        onTogglePermission={togglePermissionPolicy}
                     />
                 )}
                  {activePage === 'workbench' && (
@@ -637,6 +888,9 @@ function App() {
                         logs={logs}
                         wsRef={wsRef}
                         installedModels={installedModels}
+                        visionStatus={visionStatus}
+                        desktopStatus={desktopStatus}
+                        modelScores={modelScores}
                     />
                 )}
                 {activePage === 'history' && (
@@ -661,6 +915,90 @@ function App() {
             </main>
 
             <LogTerminal logs={logs} setLogs={setLogs} />
+
+            {pendingAction && (
+                <div style={{
+                    position: 'fixed',
+                    bottom: '24px',
+                    right: '24px',
+                    zIndex: 9999,
+                    width: 'min(420px, calc(100vw - 32px))',
+                    background: 'rgba(15, 23, 42, 0.96)',
+                    border: `1px solid ${pendingAction.highRisk ? 'rgba(248, 113, 113, 0.7)' : 'rgba(34, 211, 238, 0.65)'}`,
+                    borderRadius: '14px',
+                    padding: '16px',
+                    boxShadow: '0 18px 45px rgba(0,0,0,0.55)',
+                    color: '#f8fafc',
+                    backdropFilter: 'blur(12px)',
+                }}>
+                    <div style={{ fontWeight: 700, fontSize: '14px', marginBottom: '6px', color: pendingAction.highRisk ? '#fca5a5' : '#22d3ee' }}>
+                        {pendingAction.highRisk ? '⚠️ High-Risk Desktop Action Confirmation' : '🖱️ Confirm Desktop Action'}
+                    </div>
+                    <div style={{ fontSize: '13px', color: '#cbd5e1', marginBottom: '8px' }}>
+                        {pendingAction.summary}
+                    </div>
+                    <div style={{ maxHeight: '140px', overflowY: 'auto', fontSize: '12px', background: 'rgba(2,6,23,0.75)', padding: '8px', borderRadius: '8px', marginBottom: '12px' }}>
+                        {(pendingAction.steps || []).map((s, idx) => (
+                            <div key={idx} style={{ padding: '2px 0', color: '#e2e8f0' }}>
+                                {idx + 1}. <strong>{s.action}</strong>{' '}
+                                <span style={{ color: '#94a3b8' }}>
+                                    {s.app ? `(${s.app})` : s.target ? `"${s.target}" @ (${s.x}, ${s.y})` : s.text ? `"${s.text}"` : s.keys ? s.keys.join('+') : s.direction ? `${s.direction} x${s.amount}` : ''}
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                wsRef.current?.send(JSON.stringify({ type: 'desktop:reject', actionId: pendingAction.id }));
+                                setPendingAction(null);
+                            }}
+                            style={{ padding: '7px 14px', borderRadius: '8px', border: '1px solid rgba(148,163,184,0.35)', background: 'rgba(30,41,59,0.8)', color: '#e2e8f0', cursor: 'pointer', fontSize: '12px' }}
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                wsRef.current?.send(JSON.stringify({ type: 'desktop:approve', actionId: pendingAction.id }));
+                                setPendingAction(null);
+                            }}
+                            style={{ padding: '7px 14px', borderRadius: '8px', border: '1px solid rgba(34,211,238,0.7)', background: 'rgba(6,182,212,0.28)', color: '#ecfeff', cursor: 'pointer', fontWeight: 600, fontSize: '12px' }}
+                        >
+                            Approve &amp; Run
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {!isSleeping && (
+                <button
+                    type="button"
+                    className="floating-sleep-btn"
+                    onClick={() => {
+                        window.playUISound?.('click');
+                        enterSleepMode('manual');
+                    }}
+                    title="Enter Sleep Mode"
+                    aria-label="Enter sleep mode"
+                >
+                    <span className="expanding-capsule-icon">
+                        <Moon size={14} strokeWidth={2.1} />
+                    </span>
+                    <span className="expanding-capsule-label">Sleep Mode</span>
+                    <span className="expanding-capsule-pill">AOD</span>
+                </button>
+            )}
+
+            {isSleeping && (
+                <SleepClock
+                    onWake={wakeFromSleep}
+                    serverSleeping={serverSleeping}
+                    serverStopped={serverStopped}
+                    wakingServer={wakingServer}
+                />
+            )}
         </div>
     );
 }

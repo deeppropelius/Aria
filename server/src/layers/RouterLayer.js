@@ -51,8 +51,8 @@ function detectVersionCheck(prompt) {
 
 function detectDocumentIntent(prompt) {
     const p = prompt.toLowerCase();
-    const isDocKeyword = /\b(docx|pdf|doc|report|manual|handbook|guide|documentation|booklet|brief)\b/i.test(p);
-    const isCreationKeyword = /\b(create|write|generate|build|make|compile)\b/i.test(p);
+    const isDocKeyword = /\b(docx|pdf|doc|documents?|report|manual|handbook|guide|documentation|booklet|brief|paper|papers)\b/i.test(p);
+    const isCreationKeyword = /\b(create|write|generate|build|make|compile|draft|produce)\b/i.test(p);
     if (isDocKeyword && isCreationKeyword) {
         return makeRoute('document', 'high', 'document_generation', 'Plan, structure, and generate a detailed document section by section.', 0.99);
     }
@@ -64,8 +64,8 @@ function detectComplexIntent(prompt) {
     const isCoding = /\b(create|write|generate|build|code|script|download|install|make)\b/i.test(p);
     const hasTarget = /\b(file|script|code|app|component|docx|pdf|project|folder|dir|plugin|backend|frontend)\b/i.test(p);
     
-    // Skip if it is a document (docx, pdf) so that detectDocumentIntent takes priority
-    if (/\b(docx|pdf|doc|report|manual|handbook|guide)\b/i.test(p)) {
+    // Skip if it is a document (docx, pdf, document) so that detectDocumentIntent takes priority
+    if (/\b(docx|pdf|doc|documents?|report|manual|handbook|guide|documentation)\b/i.test(p)) {
         return null;
     }
     
@@ -88,7 +88,7 @@ function detectImageIntent(prompt) {
     const p = prompt.toLowerCase().trim();
     
     // Skip if it contains docx/report keywords so document mode takes priority
-    if (/\b(docx|pdf|doc|report|manual|handbook|guide)\b/i.test(p)) {
+    if (/\b(docx|pdf|doc|documents?|report|manual|handbook|guide|documentation)\b/i.test(p)) {
         return null;
     }
 
@@ -113,6 +113,48 @@ function detectImageIntent(prompt) {
     return null;
 }
 
+function detectDesktopActionIntent(prompt) {
+    const p = prompt.toLowerCase().trim();
+    if (/^(how\s+(?:do|to|can)|what\s+(?:is|are)|why\s+)/i.test(p)) return null;
+
+    // Explicit desktop GUI verbs: click/tap/type/press/scroll/focus/open desktop app or browser tabs
+    const isClick = /\b(click|double click|right click|tap|press button)\b/i.test(p);
+    const isType = /\b(type|enter text|write in|write inside)\b/i.test(p) && !/\b(file|script|code|docx|pdf|report)\b/i.test(p);
+    const isHotkey = /\b(press|hit)\s+(ctrl|alt|shift|win|enter|escape|tab|f[1-9]|f1[0-2])\b/i.test(p);
+    const isScroll = /\bscroll\s+(up|down|top|bottom)\b/i.test(p);
+    const isOpenApp = /\b(open|launch|start|focus|switch to)\s+(?:the\s+)?(notepad|calculator|calc|paint|mspaint|explorer|chrome|edge|brave|vscode|vs code|visual studio code|terminal|cmd|powershell|spotify|discord|slack|whatsapp|postman)\b/i.test(p);
+    const isOpenWebsiteOrUrl =
+        /\b(open|launch|go to|visit|navigate to)\s+(?:https?:\/\/\S+|[a-z0-9-]+\.(com|org|net|io|dev|ai|in|co|app)\b|[\w\s.-]+\s+web\b)/i.test(p) &&
+        !/\b(file|folder|dir|directory|project|repo|report|docx|pdf)\b/i.test(p);
+    const isTabOrWindowCmd =
+        /\b(open|create|make|start|close|minimize|maximize|restore|hide|switch to|go to|reopen|duplicate|pin|mute|refresh|reload|play|pause|resume)\s+(?:a\s+|an\s+|the\s+|this\s+|from\s+)?(?:new\s+|next\s+|previous\s+|prev\s+|current\s+)?(tab|tabs|window|app|music|song|track)\b/i.test(p) ||
+        /\b(what|which|list|show|see)\b.*\b(open\s+)?tabs?\b/i.test(p) ||
+        /\bfrom\s+[\w\s.-]+\s+tab\b/i.test(p) ||
+        /\b(close|minimize|maximize|restore)\s+(?:the\s+|my\s+)?[a-z0-9][a-z0-9\s.-]{1,30}$/i.test(p) ||
+        /\bin (?:the )?background\b/i.test(p) ||
+        /\b(new tab|close tab|next tab|previous tab|reopen tab|in this (?:tab )?group|tab group|address bar|url bar|reload page|refresh page|go back|go forward|minimize window|maximize window|play music|pause music|next song|previous song)\b/i.test(p);
+    const isBrowserSearch =
+        /\b(search|look up|open|go to)\b.*\b(in|on)\s+(chrome|edge|brave|browser|this tab|new tab|this group|the address bar)\b/i.test(p);
+    const isLockScreen =
+        /\b(lock)\s+(?:my\s+|the\s+|this\s+)?(laptop|pc|computer|screen|windows|desktop|workstation|system)\b/i.test(p);
+
+    if (isClick || isType || isHotkey || isScroll || isOpenApp || isOpenWebsiteOrUrl || isTabOrWindowCmd || isBrowserSearch || isLockScreen) {
+        return makeRoute('desktop', 'low', 'desktop_gui_action',
+            'Plan and execute grounded desktop GUI actions with safety checks and user confirmation.', 0.99);
+    }
+    return null;
+}
+
+function detectScreenQuestion(prompt, visualContext) {
+    if (!visualContext) return null;
+    const p = prompt.toLowerCase();
+    if (/\b(on my screen|see my screen|look at my screen|visible on|what's on|whats on|active window|current window|screen error|wrong with my code)\b/i.test(p)) {
+        return makeRoute('reactive', 'low', 'screen_awareness_query',
+            'Answer using the [Screen Awareness / Visual Context] (active window, visual summary, and OCR text) provided in the system context.', 0.99);
+    }
+    return null;
+}
+
 function makeRoute(mode, complexity, intent, extraPrompt, confidence = 0.75, featureName = null, featureParams = {}) {
     return { mode, complexity, intent, extraPrompt, confidence, featureName, featureParams, subTasks: [] };
 }
@@ -129,7 +171,8 @@ function normalizeRouterResponse(raw) {
     normalized.complexity  = comp.includes('high') ? 'high' : 'low';
 
     let target = (raw.target_model || raw.mode || raw.model || raw.target || 'reactive').toString().toLowerCase();
-    if (target.includes('complex') || target.includes('high'))          normalized.mode = 'complex';
+    if (target.includes('desktop') || target.includes('gui'))             normalized.mode = 'desktop';
+    else if (target.includes('complex') || target.includes('high'))          normalized.mode = 'complex';
     else if (target.includes('document') || target.includes('docx') || target.includes('pdf')) normalized.mode = 'document';
     else if (target.includes('terminal') || target.includes('shell'))   normalized.mode = 'terminal';
     else if (target.includes('feature') || target.includes('plugin'))   normalized.mode = 'feature';
@@ -177,7 +220,7 @@ function normalizeRouterResponse(raw) {
 function validateRoute(r) {
     if (!r || typeof r !== 'object') return false;
     return (
-        ['reactive','complex','terminal','feature','subagent','document'].includes(r.mode) &&
+        ['reactive','complex','terminal','feature','subagent','document','desktop'].includes(r.mode) &&
         ['low','high'].includes(r.complexity) &&
         typeof r.intent === 'string'
     );
@@ -191,7 +234,7 @@ export class RouterLayer {
         Logger.stage('RouterLayer', 'Routing prompt...');
 
         // 1. Pre-router — zero LLM latency
-        const preRoute = detectBugOrComplaint(ctx.enrichedPrompt) || detectDocumentIntent(ctx.enrichedPrompt) || detectVersionCheck(ctx.enrichedPrompt) || detectComplexIntent(ctx.enrichedPrompt) || detectImageIntent(ctx.enrichedPrompt);
+        const preRoute = detectDesktopActionIntent(ctx.enrichedPrompt) || detectScreenQuestion(ctx.enrichedPrompt, ctx.visualContext) || detectBugOrComplaint(ctx.enrichedPrompt) || detectDocumentIntent(ctx.enrichedPrompt) || detectVersionCheck(ctx.enrichedPrompt) || detectComplexIntent(ctx.enrichedPrompt) || detectImageIntent(ctx.enrichedPrompt);
         if (preRoute) {
             ctx.routeDecision = preRoute;
             bus.emit(AGENT_EVENTS.PRE_ROUTER_HIT, { route: preRoute });
@@ -210,7 +253,7 @@ JSON SCHEMA:
 {
   "message_summary": "brief_intent_label",
   "complexity": "low" | "high",
-  "target_model": "reactive" | "complex" | "terminal" | "feature" | "document",
+  "target_model": "reactive" | "complex" | "terminal" | "feature" | "document" | "desktop",
   "extra_prompt": "extracted topic or instruction",
   "confidence": 0.0-1.0,
   "feature_metadata": { "name": null | "${pluginNames}", "params": {} },
@@ -223,12 +266,13 @@ ${pluginDesc}
 CLASSIFICATION RULES:
 1. target_model:
    - "reactive" → greetings, general questions, chatting, status checks.
+   - "desktop" → open/launch ANY desktop app (VS Code, Spotify, Discord, Notepad, etc.), open ANY website/URL (WhatsApp Web, YouTube, GitHub, etc.), switch/focus windows or tabs, click/type/scroll on screen.
    - "feature" → user requests a standalone tool/plugin (e.g. "generate a picture", "search wikipedia"). Set feature_metadata.name.
    - "document" → create/generate reports, manuals, docx/pdf files.
    - "complex" → write scripts, write code files, build projects.
-   - "terminal" → run terminal commands directly.
+   - "terminal" → run shell/CLI commands directly (e.g. npm/git/python/dir).
 2. complexity:
-   - "low" → greetings, single commands, basic questions, quick feature runs.
+   - "low" → greetings, single commands, opening apps/websites, basic questions, quick feature runs.
    - "high" → writing files, document compiling, multiple tasks.
 3. sub_tasks:
    - ONLY specify non-empty sub_tasks if the user explicitly asks to perform MULTIPLE distinct tasks (e.g., "write a script AND run it"). Otherwise, keep it as [].
@@ -291,12 +335,14 @@ JSON:
 
         const msgs  = [{ role: 'system', content: sys }, { role: 'user', content: ctx.enrichedPrompt }];
 
-        let raw    = await routerModel(msgs, true);
+        let raw    = await routerModel(msgs, true, ctx.signal);
         let parsed = normalizeRouterResponse(extractJson(raw));
 
-        if (!validateRoute(parsed)) {
+        // Only retry if the model returned non-empty text with invalid schema.
+        // If raw is null, executeModelWithFallback already exhausted every candidate.
+        if (raw && !validateRoute(parsed) && !ctx.signal?.aborted) {
             Logger.warn('[RouterLayer] Invalid schema, retrying...');
-            raw    = await routerModel(msgs, true);
+            raw    = await routerModel(msgs, true, ctx.signal);
             parsed = normalizeRouterResponse(extractJson(raw));
         }
 
