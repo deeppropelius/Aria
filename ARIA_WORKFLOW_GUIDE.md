@@ -104,7 +104,11 @@ flowchart TD
 | **Messages** | `src/pages/ChatPage.jsx` | Multi-session chat (`localStorage` key `aria_chat_sessions`), expandable reasoning traces, inline image gallery, `.docx` modal viewer (`docx-preview`). |
 | **Workbench** | `src/pages/WorkbenchPage.jsx` | Developer studio with 4 tabs: **AI Memory Console** (`MemoryConsoleTab.jsx`), **Plugin Workbench** (`PluginWorkbenchTab.jsx`), **Telemetry & Pipeline** (`TelemetryTab.jsx`), **Live Logs** (`LiveLogsTab.jsx`). |
 | **Traces & History** | `src/pages/HistoryPage.jsx` | Three.js 3D DNA/RNA message timeline, generated asset list, and session log inspector. |
-| **Settings** | `src/pages/SettingsPage.jsx` | Profile editor, workspace path switcher, Model Hub (role-to-model selectors + Ollama pull), theme/font/glow/voice settings, Danger Zone memory reset. |
+| **Settings** | `src/pages/SettingsPage.jsx` | Profile editor, workspace path switcher, Model Hub (role-to-model selectors + Ollama pull), theme/font/glow/voice settings, task notification preferences, Danger Zone memory reset. |
+
+### Background Task Notifications
+
+The Settings page can enable browser desktop notifications and spoken status announcements for completed or failed Aria tasks. Alerts are emitted only while the page is hidden; desktop notifications require browser permission, and speech uses the browser's built-in speech synthesis. Notification text is intentionally generic. This browser-hosted build cannot read notifications from other Windows apps (such as WhatsApp or Slack): Windows requires a packaged app identity and explicit notification-listener permission for that capability.
 
 ### Key WebSocket Messages
 - **Client -> Server:** `chat:message`, `chat:stop`, `chat:sync_history`, `ping`, `settings:update_workspace`, `settings:update_profile`, `settings:clear_memory`, `settings:pull_model`, `workbench:list_files`, `workbench:run_terminal_command`, `workbench:kill_terminal_command`, `workbench:save_file`, `workbench:create_file`, `workbench:delete_file`, `workbench:execute_tool`.

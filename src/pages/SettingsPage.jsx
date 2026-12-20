@@ -21,6 +21,14 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
     const [soundEffects, setSoundEffects] = useState(profile?.preferences?.soundEffects ?? false);
     const [voiceRate, setVoiceRate] = useState(profile?.preferences?.voiceRate ?? 1.0);
     const [voicePitch, setVoicePitch] = useState(profile?.preferences?.voicePitch ?? 1.0);
+    const [taskNotifications, setTaskNotifications] = useState(profile?.preferences?.taskNotifications ?? false);
+    const [taskSpeech, setTaskSpeech] = useState(profile?.preferences?.taskSpeech ?? false);
+    const [notificationPermission, setNotificationPermission] = useState(() => (
+        typeof window !== 'undefined' && 'Notification' in window
+            ? window.Notification.permission
+            : 'unsupported'
+    ));
+    const [notificationPermissionError, setNotificationPermissionError] = useState('');
 
     const [routerModel, setRouterModel] = useState(profile?.agent_models?.ROUTER || 'poolside/laguna-xs-2.1');
     const [reactiveModel, setReactiveModel] = useState(profile?.agent_models?.REACTIVE || 'nvidia/nemotron-3.5-lightning-30b-a3b');
@@ -71,6 +79,14 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                 });
                 setVoicePitch(prev => {
                     const newVal = profile.preferences?.voicePitch ?? 1.0;
+                    return prev !== newVal ? newVal : prev;
+                });
+                setTaskNotifications(prev => {
+                    const newVal = profile.preferences?.taskNotifications ?? false;
+                    return prev !== newVal ? newVal : prev;
+                });
+                setTaskSpeech(prev => {
+                    const newVal = profile.preferences?.taskSpeech ?? false;
                     return prev !== newVal ? newVal : prev;
                 });
             }, 0);
@@ -124,7 +140,9 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                 accent: accentColor,
                 soundEffects: soundEffects,
                 voiceRate: voiceRate,
-                voicePitch: voicePitch
+                voicePitch: voicePitch,
+                taskNotifications,
+                taskSpeech
             }
         };
  
@@ -135,6 +153,20 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
  
         setPrefSaved(true);
         setTimeout(() => setPrefSaved(false), 3000);
+    };
+
+    const requestNotificationPermission = async () => {
+        setNotificationPermissionError('');
+        if (!('Notification' in window)) {
+            setNotificationPermission('unsupported');
+            return;
+        }
+
+        try {
+            setNotificationPermission(await window.Notification.requestPermission());
+        } catch (error) {
+            setNotificationPermissionError(error.message || 'Notification permission request failed.');
+        }
     };
  
     const handleSaveProfile = (e) => {
@@ -642,6 +674,45 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                                     onChange={(e) => setVoicePitch(parseFloat(e.target.value))}
                                 />
                                 <span className="form-help">Adjust speech synthesis voice pitch on the Orb page.</span>
+                            </div>
+
+                            <div className="form-group">
+                                <label className="form-label">Desktop Task Notifications</label>
+                                <select
+                                    className="form-input"
+                                    value={taskNotifications ? 'on' : 'off'}
+                                    onChange={(e) => setTaskNotifications(e.target.value === 'on')}
+                                >
+                                    <option value="off">Off</option>
+                                    <option value="on">On</option>
+                                </select>
+                                <span className="form-help">Show an operating-system notification when Aria finishes or fails a task while this page is in the background.</span>
+                                <span className="form-help">Browser permission: {notificationPermission}.</span>
+                                <button
+                                    type="button"
+                                    className="pull-recommended-btn"
+                                    onClick={requestNotificationPermission}
+                                    disabled={notificationPermission === 'granted'}
+                                >
+                                    Allow desktop notifications
+                                </button>
+                                {notificationPermissionError && (
+                                    <span className="form-help text-red">{notificationPermissionError}</span>
+                                )}
+                            </div>
+
+                            <div className="form-group">
+                                <label className="form-label">Spoken Task Updates</label>
+                                <select
+                                    className="form-input"
+                                    value={taskSpeech ? 'on' : 'off'}
+                                    onChange={(e) => setTaskSpeech(e.target.value === 'on')}
+                                >
+                                    <option value="off">Off</option>
+                                    <option value="on">On</option>
+                                </select>
+                                <span className="form-help">Speak a short completion or failure announcement using your browser's voice when this page is in the background.</span>
+                                <span className="form-help">Reading notifications from other apps (such as WhatsApp or Slack) requires a packaged Windows app and explicit Windows notification-listener access.</span>
                             </div>
                         </div>
  

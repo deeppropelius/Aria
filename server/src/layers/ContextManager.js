@@ -28,7 +28,7 @@ const DEFAULT_PROFILE = {
     user_name: 'Deep Rajput',
     operating_system: 'Windows',
     preferred_programming_languages: ['javascript', 'python'],
-    preferences: { theme: 'dark' },
+    preferences: { theme: 'dark', taskNotifications: false, taskSpeech: false },
     known_facts: [],
     agent_models: {
         ROUTER:   'poolside/laguna-xs-2.1',

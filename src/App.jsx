@@ -8,6 +8,7 @@ import HistoryPage from './pages/HistoryPage';
 import SettingsPage from './pages/SettingsPage';
 import LogTerminal from './components/LogTerminal';
 import SleepClock from './components/SleepClock';
+import { announceTaskUpdate } from './utils/taskNotifications';
 import './index.css';
 
 if (typeof window !== 'undefined') {
@@ -32,6 +33,29 @@ function App() {
         preferences: { theme: 'dark' },
         known_facts: []
     });
+    const profileRef = useRef(profile);
+
+    useEffect(() => {
+        profileRef.current = profile;
+    }, [profile]);
+
+    const announcePipelineUpdate = (completed) => {
+        const preferences = profileRef.current?.preferences || {};
+        const result = announceTaskUpdate({
+            title: completed ? 'Aria task complete' : 'Aria needs attention',
+            body: completed
+                ? 'Aria finished your task.'
+                : 'Aria could not complete your task. Check the app for details.',
+            desktopNotifications: preferences.taskNotifications ?? false,
+            spokenAlerts: preferences.taskSpeech ?? false,
+            rate: preferences.voiceRate ?? 1,
+            pitch: preferences.voicePitch ?? 1,
+        });
+
+        if (result.speechUnavailable) {
+            console.warn('[Task notifications] Speech synthesis is unavailable in this browser.');
+        }
+    };
 
     const [pipelineState, setPipelineState] = useState({
         input: { status: 'done', detail: 'Waiting...', badge: 'IDLE' },
@@ -529,6 +553,7 @@ function App() {
                         setStage('reflect', `Verification: ${evt.payload.success ? 'Pass' : 'Fail'}`, 'active');
                     }
                     else if (evt.type === 'output:ready') {
+                        announcePipelineUpdate(true);
                         setStage('reflect', `Profile & Trace updated`, 'done');
                         setStage('output', `Delivered`, 'done');
 
@@ -541,6 +566,7 @@ function App() {
                         } : m));
                     }
                     else if (evt.type === 'system:error') {
+                        announcePipelineUpdate(false);
                         setStage('exec', `Error: ${evt.payload.error}`, 'error');
                         setStage('reflect', `Error`, 'error');
                         setStage('output', `Failed`, 'error');
