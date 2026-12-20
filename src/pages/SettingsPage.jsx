@@ -712,7 +712,7 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                                     <option value="on">On</option>
                                 </select>
                                 <span className="form-help">Speak a short completion or failure announcement using your browser's voice when this page is in the background.</span>
-                                <span className="form-help">Reading notifications from other apps (such as WhatsApp or Slack) requires a packaged Windows app and explicit Windows notification-listener access.</span>
+                                <span className="form-help">To announce other apps, run the packaged Windows companion in windows/AriaNotificationCompanion and grant it notification access.</span>
                             </div>
                         </div>
  

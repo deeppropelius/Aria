@@ -108,7 +108,9 @@ flowchart TD
 
 ### Background Task Notifications
 
-The Settings page can enable browser desktop notifications and spoken status announcements for completed or failed Aria tasks. Alerts are emitted only while the page is hidden; desktop notifications require browser permission, and speech uses the browser's built-in speech synthesis. Notification text is intentionally generic. This browser-hosted build cannot read notifications from other Windows apps (such as WhatsApp or Slack): Windows requires a packaged app identity and explicit notification-listener permission for that capability.
+The Settings page can enable browser desktop notifications and spoken status announcements for completed or failed Aria tasks. Alerts are emitted only while the page is hidden; desktop notifications require browser permission, and speech uses the browser's built-in speech synthesis. Notification text is intentionally generic.
+
+To announce notifications from WhatsApp or Slack, build and run the packaged Windows companion in `windows/AriaNotificationCompanion`. It requests Windows' `userNotificationListener` permission, filters the selected apps, and speaks only the app name; it does not read or store notification contents. The companion has its own start/stop control and remembers the selected apps. Keep it running (it can be minimized); closing it stops listening. Building requires the .NET 8 SDK, Windows App SDK, and MSIX packaging tools. Open the project in Visual Studio 2022, select x64, and deploy the MSIX package locally; Windows must grant notification access before listening starts.
 
 ### Key WebSocket Messages
 - **Client -> Server:** `chat:message`, `chat:stop`, `chat:sync_history`, `ping`, `settings:update_workspace`, `settings:update_profile`, `settings:clear_memory`, `settings:pull_model`, `workbench:list_files`, `workbench:run_terminal_command`, `workbench:kill_terminal_command`, `workbench:save_file`, `workbench:create_file`, `workbench:delete_file`, `workbench:execute_tool`.
