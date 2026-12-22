@@ -12,6 +12,7 @@ import { fileURLToPath } from 'url';
 import { Pipeline }        from './src/core/Pipeline.js';
 import { AgentContext }    from './src/core/AgentContext.js';
 import { bus, AGENT_EVENTS } from './src/core/EventBus.js';
+import { triggerManager }  from './src/core/TriggerManager.js';
 import Logger, { setWsBroadcast } from './src/utils/Logger.js';
 
 // ── Pipeline Stages ───────────────────────────────────────────────────────
@@ -20,7 +21,7 @@ import { contextManager }  from './src/layers/ContextManager.js';
 import { RouterLayer }     from './src/layers/RouterLayer.js';
 import { ExecutionLayer }  from './src/layers/ExecutionLayer.js';
 import { ReflectionLayer } from './src/layers/ReflectionLayer.js';
-import { OutputLayer, refreshInstalledModels, modelScoreManager } from './src/layers/OutputLayer.js';
+import { OutputLayer, refreshInstalledModels, getModelCatalogStatus, modelScoreManager, routerModel, extractJson } from './src/layers/OutputLayer.js';
 import { runTerminal }     from './src/layers/ExecutionLayer.js';
 import { tempMediaService } from './src/media/TempMediaService.js';
 
@@ -53,11 +54,12 @@ pluginManager.register(FileReader);
 pluginManager.register(GenerateImage);
 
 // ── Build Pipeline ────────────────────────────────────────────────────────
+const executionLayer = new ExecutionLayer();
 const pipeline = new Pipeline()
     .use(new InputParser())
     .use(contextManager)          // ContextManager acts as its own stage
     .use(new RouterLayer())
-    .use(new ExecutionLayer())
+    .use(executionLayer)
     .use(new ReflectionLayer())
     .use(new OutputLayer());
 
@@ -85,8 +87,8 @@ function classifyVisionModeForPrompt(cleanPrompt) {
         return 'none';
     }
 
-    // Pure open/type/scroll/tab desktop actions don't need cloud VLM either
-    const isPureDesktopCmd = /\b(open|launch|focus|switch to|type|scroll|press|new tab|close tab|next tab|previous tab|reopen tab|what tabs|which tabs|list tabs)\b/i.test(p) &&
+    // Pure open/type/scroll/tab desktop actions or timer/notification/trigger commands don't need cloud VLM either
+    const isPureDesktopCmd = /\b(open|launch|focus|switch to|type|scroll|press|new tab|close tab|next tab|previous tab|reopen tab|what tabs|which tabs|list tabs|notification|notify|timer|remind me|wake up in)\b/i.test(p) &&
         !/\b(screen|see|look|visible|what's on|whats on|click|checkbox|button|error|read)\b/i.test(p);
     if (isPureDesktopCmd) return 'none';
 
@@ -297,7 +299,7 @@ if (ARIA_SUPERVISED) {
 
 function enterServerSleep(reason = 'idle') {
     if (serverSleeping || pipelineRunning) return;
-    if (ARIA_SUPERVISED && process.connected) {
+    if (ARIA_SUPERVISED && process.connected && !triggerManager.hasActiveTriggers()) {
         serverSleeping = true;
         broadcastWs({
             type: 'system:sleep_state',
@@ -308,9 +310,25 @@ function enterServerSleep(reason = 'idle') {
     }
     serverSleeping = true;
     releaseHeavyResources(true);
-    Logger.info(`[Sleep] Server entered low-power sleep (${reason}) — STT/TTS workers stopped.`);
+    Logger.info(`[Sleep] Server entered low-power sleep (${reason}) — STT/TTS workers stopped.${triggerManager.hasActiveTriggers() ? ' (Armed triggers kept active)' : ''}`);
     broadcastWs({ type: 'system:sleep_state', payload: { sleeping: true, processStopped: false, reason, ts: Date.now() } });
 }
+
+triggerManager.configure({
+    wakeFn: (reason) => wakeServer(reason),
+    notifyFn: (message) => executionLayer.dispatchWindowsNotification(message),
+    runPromptFn: async (prompt, trigger) => {
+        const targetSocket = Array.from(wsClients).find(c => c.readyState === 1) || null;
+        if (pipelineRunning) {
+            messageQueue.push({ socket: targetSocket, data: { prompt, triggerId: trigger.id } });
+            Logger.info(`[Trigger] Queued wake prompt for ${trigger.id}: "${prompt}"`);
+            return;
+        }
+        await enqueuePrompt(targetSocket, { prompt, triggerId: trigger.id });
+    },
+    broadcastFn: broadcastWs,
+});
+triggerManager.restorePersistedTriggers();
 
 function wakeServer(reason = 'activity') {
     lastActivityAt = Date.now();
@@ -368,6 +386,31 @@ async function handleClientMessage(socket, rawText) {
             broadcastWs({ type: 'model:scores', payload: modelScoreManager.getSnapshot() });
             return;
         }
+        if (data.type === 'settings:refresh_models') {
+            try {
+                const installedModels = await refreshInstalledModels({ force: true });
+                sendWs(socket, {
+                    type: 'settings:installed_models',
+                    payload: {
+                        installedModels,
+                        modelCatalogStatus: getModelCatalogStatus(),
+                        modelScores: modelScoreManager.getSnapshot(),
+                        requestId: data.requestId || null,
+                    },
+                });
+            } catch (error) {
+                Logger.error(`[Model Catalog] Manual refresh failed: ${error.message}`);
+                sendWs(socket, {
+                    type: 'settings:installed_models',
+                    payload: {
+                        modelCatalogStatus: { ...getModelCatalogStatus(), error: error.message },
+                        refreshError: error.message,
+                        requestId: data.requestId || null,
+                    },
+                });
+            }
+            return;
+        }
         if (data.type === 'media:register_session' && data.sessionId) {
             if (!socket._mediaSessions) socket._mediaSessions = new Set();
             socket._mediaSessions.add(String(data.sessionId));
@@ -414,8 +457,54 @@ async function handleClientMessage(socket, rawText) {
             contextManager.setHistory(data.history);
             Logger.success(`[Chat UI] Synchronized conversation history with backend (${data.history.length} messages)`);
         }
+        else if (data.type === 'chat:name_session' && data.sessionId && Array.isArray(data.messages)) {
+            (async () => {
+                const snippet = data.messages
+                    .filter(m => m && m.text)
+                    .slice(0, 4)
+                    .map(m => `${m.sender === 'ai' ? 'Aria' : 'User'}: ${String(m.text).slice(0, 140)}`)
+                    .join('\n');
+                if (!snippet) return;
+                try {
+                    const raw = await routerModel([
+                        {
+                            role: 'system',
+                            content: 'Create a short 2 to 5 word conversation title and pick the closest icon category. Output JSON ONLY: {"title":"...", "category":"chat|desktop|search|image|code|timer|settings|history"}'
+                        },
+                        { role: 'user', content: snippet }
+                    ], true);
+                    const parsed = extractJson(raw);
+                    if (parsed?.title && typeof parsed.title === 'string') {
+                        const cleanTitle = parsed.title.replace(/["']/g, '').trim().slice(0, 40);
+                        const validCat = ['chat','desktop','search','image','code','timer','settings','history'].includes(parsed.category)
+                            ? parsed.category
+                            : 'chat';
+                        if (cleanTitle) {
+                            sendWs(socket, {
+                                type: 'chat:session_named',
+                                payload: { sessionId: data.sessionId, title: cleanTitle, iconCategory: validCat },
+                            });
+                        }
+                    }
+                } catch { /* non-critical AI naming failure */ }
+            })();
+        }
         else if (data.type === 'ping') {
             sendWs(socket, { type: 'pong' });
+        }
+        else if (data.type === 'trigger:list') {
+            sendWs(socket, { type: 'trigger:list', payload: { triggers: triggerManager.listTriggers() } });
+        }
+        else if (data.type === 'trigger:cancel' && data.triggerId) {
+            const ok = triggerManager.cancelTrigger(data.triggerId);
+            sendWs(socket, { type: 'trigger:cancelled', payload: { triggerId: data.triggerId, ok, triggers: triggerManager.listTriggers() } });
+        }
+        else if (data.type === 'trigger:create' && data.trigger) {
+            const cfg = data.trigger;
+            const created = cfg.kind === 'condition'
+                ? triggerManager.scheduleConditionTrigger(cfg)
+                : triggerManager.scheduleTimeTrigger(cfg);
+            sendWs(socket, { type: 'trigger:created', payload: { triggerId: created.id, triggers: triggerManager.listTriggers() } });
         }
         // ── Local Whisper STT WebSocket Commands ─────────────────────────────
         else if (data.type === 'stt:status') {
@@ -487,6 +576,11 @@ async function handleClientMessage(socket, rawText) {
             const status = visualContextManager.start(data.options || {});
             broadcastWs({ type: 'vision:status', payload: visualContextManager.getStatus() });
             sendWs(socket, { type: 'vision:started', payload: status });
+        }
+        else if (data.type === 'vision:set_permissions') {
+            const status = visualContextManager.permissions.setPermissions(data.permissions || {});
+            broadcastWs({ type: 'vision:status', payload: visualContextManager.getStatus() });
+            sendWs(socket, { type: 'vision:permissions_updated', payload: status });
         }
         else if (data.type === 'vision:stop') {
             const status = visualContextManager.stop({ deleteTemp: !!data.deleteTemp });
@@ -594,8 +688,11 @@ async function handleClientMessage(socket, rawText) {
                     Logger.success(`[Chat UI] Model pulled: ${data.model}`);
                     broadcastWs({ type: 'settings:pull_model_done', payload: { success: true, result: res, model: data.model } });
                     // Refresh and broadcast installed models list
-                    const installedModels = await refreshInstalledModels().catch(() => []);
-                    broadcastWs({ type: 'settings:installed_models', payload: { installedModels } });
+                    const installedModels = await refreshInstalledModels({ force: true }).catch(() => []);
+                    broadcastWs({
+                        type: 'settings:installed_models',
+                        payload: { installedModels, modelCatalogStatus: getModelCatalogStatus() },
+                    });
                 })
                 .catch(err => {
                     Logger.error(`[Chat UI] Failed to pull model: ${err.message}`);
@@ -954,15 +1051,27 @@ function startDashboard() {
         } else if (urlPath.startsWith('/vision-temp/')) {
             try {
                 const fileName = path.basename(decodeURIComponent(urlPath.slice(13)));
-                const tempDir = path.resolve(visualContextManager.screenCapture.getTempDir(WORKSPACE_DIR));
-                const targetPath = path.resolve(tempDir, fileName);
-                const rel = path.relative(tempDir, targetPath);
-                if (rel.startsWith('..') || path.isAbsolute(rel)) {
+                if (!/^capture_\d+_[a-f0-9]+\.png$/i.test(fileName)) {
                     res.writeHead(403);
                     res.end('Access Denied');
                     return;
                 }
-                if (fs.existsSync(targetPath) && fs.statSync(targetPath).isFile()) {
+                const captureDirs = [
+                    path.resolve(visualContextManager.screenCapture.getTempDir(WORKSPACE_DIR)),
+                    path.resolve(WORKSPACE_DIR, '.aria_vision_captures'),
+                    path.resolve(WORKSPACE_DIR, '.aria_vision_tmp'),
+                ];
+                let targetPath = null;
+                for (const captureDir of captureDirs) {
+                    const candidate = path.resolve(captureDir, fileName);
+                    const rel = path.relative(captureDir, candidate);
+                    if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
+                    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+                        targetPath = candidate;
+                        break;
+                    }
+                }
+                if (targetPath) {
                     const ext = path.extname(targetPath).toLowerCase();
                     const contentType = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
                     res.writeHead(200, {
@@ -1235,6 +1344,7 @@ function startDashboard() {
                 profile: contextManager.getProfile(),
                 history: contextManager.getHistory(),
                 installedModels,
+                modelCatalogStatus: getModelCatalogStatus(),
                 plugins: pluginManager.getAll().map(p => ({
                     name: p.name,
                     description: p.description,

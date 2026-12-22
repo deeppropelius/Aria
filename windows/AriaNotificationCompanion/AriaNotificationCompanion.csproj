@@ -28,5 +28,6 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002" />
     <Content Include="Assets\Aria.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\public\star.svg" Link="Assets\star.svg" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\public\aria-star.png" Link="Assets\AriaStar.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

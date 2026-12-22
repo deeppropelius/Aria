@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, MessageSquare, Database, GitBranch, Cpu, Eye, EyeOff, CheckCircle2, ChevronDown, ChevronUp, Bot, User, RefreshCw, X, Copy, Trash2, Edit3, RotateCcw, Check, Plus, History, Download, Printer, ZoomIn, ZoomOut, FileText, Maximize2, Mic, MicOff, ShieldCheck, Zap, MousePointerClick } from '../components/animated-icons/lucide';
+import { Send, Sparkles, MessageSquare, Database, GitBranch, Cpu, Eye, EyeOff, CheckCircle2, ChevronDown, ChevronUp, Bot, User, RefreshCw, X, Copy, Trash2, Edit3, RotateCcw, Check, Plus, History, Download, Printer, ZoomIn, ZoomOut, FileText, Maximize2, Mic, MicOff, ShieldCheck, Zap, MousePointerClick, Volume2, VolumeX, Monitor, Globe, Image, Terminal, Clock, Settings } from '../components/animated-icons/lucide';
 import { useWhisperSTT } from '../hooks/useWhisperSTT';
 import { LogIcon, getLogMeta } from '../components/LogIcon';
 import CompactPipelineProgress from '../components/CompactPipelineProgress';
@@ -18,7 +18,9 @@ function ChatPage({
     desktopStatus,
     onToggleVision,
     onToggleDesktop,
-    onTogglePermission
+    onTogglePermission,
+    chatVoiceOutput = false,
+    onToggleChatVoiceOutput
 }) {
     const requireConfirm = desktopStatus?.requireConfirmation !== false;
     const executionPolicyTag = requireConfirm ? 'ask' : 'direct';
@@ -87,7 +89,8 @@ function ChatPage({
         
         loadDocx();
         
-        return () => {
+
+    return () => {
             active = false;
         };
     }, [previewFile]);
@@ -95,7 +98,8 @@ function ChatPage({
     const renderMessageContent = (msg) => {
         if (!msg.text) {
             if (msg.id === 'ai-pending') {
-                return (
+
+    return (
                     <span className="thinking-dots">
                         <span>.</span><span>.</span><span>.</span>
                     </span>
@@ -129,7 +133,8 @@ function ChatPage({
                     if (imgMatch) {
                         const alt = imgMatch[1];
                         const url = imgMatch[2];
-                        return (
+
+    return (
                             <div key={partIdx} className="scraped-image-card-inline">
                                 <div className="scraped-image-wrapper">
                                     <img 
@@ -157,7 +162,8 @@ function ChatPage({
                     if (linkMatch) {
                         const label = linkMatch[1];
                         const url = linkMatch[2];
-                        return (
+
+    return (
                             <a 
                                 key={partIdx} 
                                 href={url} 
@@ -202,7 +208,8 @@ function ChatPage({
                 
                 // Lists
                 if (line.startsWith('- ') || line.startsWith('* ')) {
-                    return (
+
+    return (
                         <div key={lineIdx} className="md-list-item">
                             <span className="md-bullet">•</span>
                             <span className="md-list-text">{renderLineInline(line.slice(2))}</span>
@@ -214,7 +221,8 @@ function ChatPage({
                 if (numListMatch) {
                     const num = numListMatch[1];
                     const content = numListMatch[2];
-                    return (
+
+    return (
                         <div key={lineIdx} className="md-list-item numbered">
                             <span className="md-number">{num}.</span>
                             <span className="md-list-text">{renderLineInline(content)}</span>
@@ -226,7 +234,8 @@ function ChatPage({
             });
         };
 
-        return (
+
+    return (
             <div className="rendered-message-body">
                 <div className="message-text-paragraphs">{parseMarkdownToReact(msg.text)}</div>
                 
@@ -235,7 +244,8 @@ function ChatPage({
                     <div className="generated-images-gallery">
                         {imagesFound.map((imgName, idx) => {
                             const imgSrc = `${apiBase}/workspace/${imgName}`;
-                            return (
+
+    return (
                                 <div key={idx} className="generated-image-card">
                                     <div className="image-card-preview-wrapper">
                                         <img 
@@ -270,7 +280,8 @@ function ChatPage({
                     <div className="generated-files-list">
                         {docxFound.map((fileName, idx) => {
                             const fileUrl = `${apiBase}/workspace/${fileName}`;
-                            return (
+
+    return (
                                 <div key={idx} className="generated-file-download-card docx-card">
                                     <div className="file-info-group">
                                         <div className="file-icon-wrapper docx">
@@ -316,7 +327,8 @@ function ChatPage({
                     <div className="generated-files-list">
                         {mdFound.map((fileName, idx) => {
                             const fileUrl = `${apiBase}/workspace/${fileName}`;
-                            return (
+
+    return (
                                 <div key={idx} className="generated-file-download-card">
                                     <div className="file-info-group">
                                         <div className="file-icon-wrapper md">
@@ -639,7 +651,8 @@ function ChatPage({
         if (!msg.logs || msg.logs.length === 0) return null;
         const isExpanded = expandedPipelines[msg.id];
 
-        return (
+
+    return (
             <div className="inline-pipeline-box">
                 <button className="pipeline-toggle-header" onClick={() => togglePipeline(msg.id)}>
                     <Sparkles size={14} className="sparkle-gold" />
@@ -651,7 +664,8 @@ function ChatPage({
                     <div className="pipeline-expanded-steps log-trace-mode">
                         {[...msg.logs].reverse().map((log, index) => {
                             const { key, label } = getLogMeta(log.level);
-                            return (
+
+    return (
                                 <div key={log.id || index} className="inline-log-row-stacked">
                                     <div className="log-time">{log.time}</div>
                                     <div className={`log-level-badge-stacked ${key}`}>
@@ -669,6 +683,32 @@ function ChatPage({
     };
 
     const isAriaThinking = messages.length > 0 && messages[messages.length - 1].id === 'ai-pending';
+
+    const renderSessionIcon = (session, size = 14) => {
+        const cat = session?.iconCategory || (() => {
+            const t = String(session?.title || '').toLowerCase();
+            if (/\b(image|picture|draw|wallpaper|galaxy|milkyway)\b/.test(t)) return 'image';
+            if (/\b(search|web|google|youtube)\b/.test(t)) return 'search';
+            if (/\b(window|tab|tabs|chrome|brave|spotify|app)\b/.test(t)) return 'desktop';
+            if (/\b(timer|notify|notification|remind|trigger|sec|min)\b/.test(t)) return 'timer';
+            if (/\b(code|script|python|node|terminal|log)\b/.test(t)) return 'code';
+            if (/\b(setting|theme|model|profile)\b/.test(t)) return 'settings';
+            return 'chat';
+        })();
+        const props = { size, className: 'session-icon' };
+        switch (cat) {
+            case 'image': return <Image {...props} />;
+            case 'search': return <Globe {...props} />;
+            case 'desktop': return <Monitor {...props} />;
+            case 'timer': return <Clock {...props} />;
+            case 'code': return <Terminal {...props} />;
+            case 'settings': return <Settings {...props} />;
+            case 'history': return <History {...props} />;
+            default: return session?.aiNamed ? <Sparkles {...props} /> : <MessageSquare {...props} />;
+        }
+    };
+
+
 
     return (
         <div className={`chat-page-layout-wrapper${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
@@ -712,7 +752,7 @@ function ChatPage({
                                         className={`chat-session-item ${session.id === activeSessionId ? 'active' : ''}`}
                                         onClick={() => changeActiveSession(session.id)}
                                     >
-                                        <MessageSquare size={14} className="session-icon" />
+                                        {renderSessionIcon(session, 14)}
                                         <span className="session-title-text" title={session.title}>
                                             {session.title}
                                         </span>
@@ -736,9 +776,25 @@ function ChatPage({
                 )}
 
                 {sidebarCollapsed && (
-                    <button className="new-chat-btn-icon" onClick={createNewSession} title="New Chat">
-                        <Plus size={16} />
-                    </button>
+                    <div className="collapsed-rail-actions">
+                        <button className="new-chat-btn-icon" onClick={createNewSession} title="New Chat">
+                            <Plus size={16} />
+                        </button>
+                        <div className="collapsed-sessions-list" aria-label="Conversations">
+                            {sessions.map(session => (
+                                <button
+                                    key={session.id}
+                                    type="button"
+                                    className={`collapsed-session-icon-btn ${session.id === activeSessionId ? 'active' : ''}`}
+                                    onClick={() => changeActiveSession(session.id)}
+                                    title={session.title}
+                                    aria-label={session.title}
+                                >
+                                    {renderSessionIcon(session, 15)}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
                 )}
             </div>
 
@@ -749,7 +805,20 @@ function ChatPage({
                         {messages.length <= 1 ? (
                             <div className="chat-welcome-hero">
                                 <div className="welcome-avatar">
-                                    <img src="/star.svg?v=2" alt="Aria Logo" className="welcome-avatar-star" />
+                                    <img
+                                        src="/star.svg?v=4"
+                                        alt="Aria Logo"
+                                        className="welcome-avatar-star"
+                                        onError={(event) => {
+                                            if (event.currentTarget.dataset.fallback !== 'aria') {
+                                                event.currentTarget.dataset.fallback = 'aria';
+                                                event.currentTarget.src = '/aria_logo.svg?v=3';
+                                            } else {
+                                                event.currentTarget.style.display = 'none';
+                                                event.currentTarget.parentElement?.classList.add('logo-fallback');
+                                            }
+                                        }}
+                                    />
                                 </div>
                                 <h2 className="welcome-title">Collaborate with Aria</h2>
                                 <p className="welcome-subtitle">Your local pipeline-guided AI agent workspace. Type a prompt or run CLI commands directly in the browser.</p>
@@ -768,11 +837,25 @@ function ChatPage({
                                 {messages.map((msg, idx) => {
                                     const isLongMsg = msg.sender === 'ai' && msg.text && msg.text.length > 600 && msg.id !== 'ai-pending';
                                     const isCollapsed = collapsedMessages[msg.id];
-                                    return (
+
+    return (
                                     <div key={`${msg.id}_${idx}`} className={`message-bubble-wrapper ${msg.sender}`}>
                                         <div className="message-avatar-circle">
                                             {msg.sender === 'ai' ? (
-                                                <img src="/star.svg?v=2" alt="Aria" className="message-avatar-star" />
+                                                <img
+                                                    src="/star.svg?v=4"
+                                                    alt="Aria"
+                                                    className="message-avatar-star"
+                                                    onError={(event) => {
+                                                        if (event.currentTarget.dataset.fallback !== 'aria') {
+                                                            event.currentTarget.dataset.fallback = 'aria';
+                                                            event.currentTarget.src = '/aria_logo.svg?v=3';
+                                                        } else {
+                                                            event.currentTarget.style.display = 'none';
+                                                            event.currentTarget.parentElement?.classList.add('logo-fallback');
+                                                        }
+                                                    }}
+                                                />
                                             ) : (
                                                 <User size={18} />
                                             )}
@@ -853,11 +936,11 @@ function ChatPage({
                                                 ) : (
                                                     renderMessageContent(msg)
                                                 )}
+                                            </div>
 
                                             {msg.id === 'ai-pending' && msg.pipeline && (
                                                 <CompactPipelineProgress pipelineState={msg.pipeline} />
                                             )}
-                                            </div>
                                             
                                             {/* Collapse / Expand toggle for long messages */}
                                             {isLongMsg && (
@@ -924,6 +1007,15 @@ function ChatPage({
                             >
                                 <MousePointerClick size={12} />
                                 {desktopStatus?.enabled ? 'Control: ON' : 'Control: OFF'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => onToggleChatVoiceOutput?.()}
+                                className={`policy-tag-chip ${chatVoiceOutput ? 'active-voice' : ''}`}
+                                title={chatVoiceOutput ? 'Orb Audio Output: ON (speaks replies from Chat)' : 'Orb Audio Output: OFF (click to hear Aria speak replies)'}
+                            >
+                                {chatVoiceOutput ? <Volume2 size={12} /> : <VolumeX size={12} />}
+                                {chatVoiceOutput ? 'Orb Audio: ON' : 'Orb Audio: OFF'}
                             </button>
                             <span className="task-policy-hint" title="Inline tags also work in any message">
                                 #ask / #direct

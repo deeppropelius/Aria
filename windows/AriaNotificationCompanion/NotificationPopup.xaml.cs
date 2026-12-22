@@ -11,7 +11,7 @@ namespace Aria.NotificationCompanion;
 public sealed partial class NotificationPopup : Window
 {
     private const int PopupWidth = 420;
-    private const int PopupHeight = 156;
+    private const int PopupHeight = 172;
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpShowWindow = 0x0040;
     private static readonly IntPtr HwndTopmost = new(-1);
@@ -31,7 +31,6 @@ public sealed partial class NotificationPopup : Window
 
     public void ShowPopup()
     {
-        Activate();
         var hwnd = WindowNative.GetWindowHandle(this);
         var appWindow = AppWindow;
         var presenter = OverlappedPresenter.Create();
@@ -42,6 +41,7 @@ public sealed partial class NotificationPopup : Window
         presenter.IsAlwaysOnTop = true;
         appWindow.SetPresenter(presenter);
         appWindow.Resize(new SizeInt32(PopupWidth, PopupHeight));
+        Activate();
 
         var windowId = Win32Interop.GetWindowIdFromWindow(hwnd);
         var workArea = DisplayArea.GetFromWindowId(windowId, DisplayAreaFallback.Nearest).WorkArea;
@@ -52,9 +52,22 @@ public sealed partial class NotificationPopup : Window
         {
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         }
+        if (!IsWindowVisible(hwnd))
+        {
+            throw new InvalidOperationException("Windows did not make the notification popup visible.");
+        }
 
         _dismissTimer.Start();
     }
+
+    private void DismissButton_Click(object sender, RoutedEventArgs e)
+    {
+        Close();
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr window);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

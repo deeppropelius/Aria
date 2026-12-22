@@ -6,7 +6,7 @@ import TelemetryTab from '../components/TelemetryTab';
 import LiveLogsTab from '../components/LiveLogsTab';
 import ScreenAwarenessTab from '../components/ScreenAwarenessTab';
 
-function WorkbenchPage({ pipelineState, connected, workspaceDir, profile, logs, wsRef, installedModels, visionStatus, desktopStatus, modelScores }) {
+function WorkbenchPage({ pipelineState, connected, workspaceDir, profile, logs, wsRef, installedModels, visionStatus, desktopStatus, modelScores, triggers = [] }) {
     const [activeTab, setActiveTab] = useState('memory');
     const [generatedImgPath, setGeneratedImgPath] = useState(null);
     const [showZoomImage, setShowZoomImage] = useState(false);
@@ -94,6 +94,7 @@ function WorkbenchPage({ pipelineState, connected, workspaceDir, profile, logs, 
                         installedModels={installedModels}
                         profile={profile}
                         modelScores={modelScores}
+                        triggers={triggers}
                         wsRef={wsRef}
                     />
                 )}

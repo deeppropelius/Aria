@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Eye, EyeOff, Camera, ScanText, Sparkles, Monitor, Search, AlertTriangle, CheckCircle2, Trash2, MousePointerClick, Layers } from 'lucide-react';
+import { Eye, EyeOff, Camera, ScanText, Sparkles, Monitor, Search, AlertTriangle, CheckCircle2, Trash2, MousePointerClick, Layers } from './animated-icons/lucide';
 
 function ScreenAwarenessTab({ connected, wsRef, visionStatus, desktopStatus }) {
     const [enabled, setEnabled] = useState(!!visionStatus?.enabled);
@@ -15,6 +15,11 @@ function ScreenAwarenessTab({ connected, wsRef, visionStatus, desktopStatus }) {
     const [ocrSearch, setOcrSearch] = useState('');
     const [busy, setBusy] = useState('');
     const [errorMsg, setErrorMsg] = useState('');
+    const [allowLocalOcr, setAllowLocalOcr] = useState(visionStatus?.allowLocalOcr ?? true);
+    const [allowCloudOcr, setAllowCloudOcr] = useState(visionStatus?.allowCloudOcr ?? true);
+    const [allowCloudVision, setAllowCloudVision] = useState(visionStatus?.allowCloudVision ?? true);
+    const [captureMode, setCaptureMode] = useState(visionStatus?.captureMode || 'active_window');
+    const [persistCaptures, setPersistCaptures] = useState(visionStatus?.persistCaptures ?? false);
 
     const isDev = typeof window !== 'undefined' && window.location.hostname === 'localhost' && window.location.port !== '4200';
     const apiBase = isDev ? 'http://localhost:4200' : '';
@@ -30,6 +35,11 @@ function ScreenAwarenessTab({ connected, wsRef, visionStatus, desktopStatus }) {
     useEffect(() => {
         if (!visionStatus) return;
         setEnabled(!!visionStatus.enabled);
+        if (typeof visionStatus.allowLocalOcr === 'boolean') setAllowLocalOcr(visionStatus.allowLocalOcr);
+        if (typeof visionStatus.allowCloudOcr === 'boolean') setAllowCloudOcr(visionStatus.allowCloudOcr);
+        if (typeof visionStatus.allowCloudVision === 'boolean') setAllowCloudVision(visionStatus.allowCloudVision);
+        if (visionStatus.captureMode) setCaptureMode(visionStatus.captureMode);
+        if (typeof visionStatus.persistCaptures === 'boolean') setPersistCaptures(visionStatus.persistCaptures);
         if (visionStatus.latestWindow) setActiveWindow(visionStatus.latestWindow);
         if (visionStatus.latestContext?.screenshot) setScreenshot(visionStatus.latestContext.screenshot);
         if (visionStatus.latestContext?.ocr) setOcr(visionStatus.latestContext.ocr);
@@ -111,7 +121,10 @@ function ScreenAwarenessTab({ connected, wsRef, visionStatus, desktopStatus }) {
         if (enabled) {
             send({ type: 'vision:stop', deleteTemp: false });
         } else {
-            send({ type: 'vision:start', options: { allowCloudVision: true, allowCloudOcr: true } });
+            send({
+                type: 'vision:start',
+                options: { allowLocalOcr, allowCloudOcr, allowCloudVision, captureMode, persistCaptures },
+            });
         }
     };
 
@@ -173,7 +186,7 @@ function ScreenAwarenessTab({ connected, wsRef, visionStatus, desktopStatus }) {
                             Screen Awareness: <span style={{ color: enabled ? '#22d3ee' : '#94a3b8' }}>{enabled ? 'ON (Opt-In Active)' : 'OFF'}</span>
                         </div>
                         <div style={{ fontSize: '12px', color: '#94a3b8' }}>
-                            Strictly opt-in. Sensitive apps & password/incognito titles are blocked automatically. Captures stay in temp storage only.
+                            Strictly opt-in. Sensitive apps & password/incognito titles are blocked automatically. Captures are temporary unless you choose to keep them.
                         </div>
                     </div>
                 </div>
@@ -188,6 +201,58 @@ function ScreenAwarenessTab({ connected, wsRef, visionStatus, desktopStatus }) {
                         </button>
                     )}
                 </div>
+            </div>
+
+            <div style={{ ...cardStyle, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '16px' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#cbd5e1' }}>
+                    <input type="checkbox" checked={allowLocalOcr} onChange={(e) => {
+                        const next = e.target.checked;
+                        setAllowLocalOcr(next);
+                        send({ type: 'vision:set_permissions', permissions: { allowLocalOcr: next } });
+                    }} />
+                    Local OCR
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#cbd5e1' }}>
+                    <input type="checkbox" checked={allowCloudOcr} onChange={(e) => {
+                        const next = e.target.checked;
+                        setAllowCloudOcr(next);
+                        send({ type: 'vision:set_permissions', permissions: { allowCloudOcr: next } });
+                    }} />
+                    Cloud OCR
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#cbd5e1' }}>
+                    <input type="checkbox" checked={allowCloudVision} onChange={(e) => {
+                        const next = e.target.checked;
+                        setAllowCloudVision(next);
+                        send({ type: 'vision:set_permissions', permissions: { allowCloudVision: next } });
+                    }} />
+                    Cloud Vision
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#cbd5e1' }}>
+                    Capture
+                    <select
+                        className="form-input"
+                        value={captureMode}
+                        onChange={(e) => {
+                            const next = e.target.value;
+                            setCaptureMode(next);
+                            send({ type: 'vision:set_permissions', permissions: { captureMode: next } });
+                        }}
+                        style={{ width: '150px', padding: '6px 8px' }}
+                    >
+                        <option value="active_window">Active window</option>
+                        <option value="full_screen">Full screen</option>
+                        <option value="monitor">Current monitor</option>
+                    </select>
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#cbd5e1' }}>
+                    <input type="checkbox" checked={persistCaptures} onChange={(e) => {
+                        const next = e.target.checked;
+                        setPersistCaptures(next);
+                        send({ type: 'vision:set_permissions', permissions: { persistCaptures: next } });
+                    }} />
+                    Keep captures in workspace
+                </label>
             </div>
 
             {/* Desktop Control & UI Automation Header */}

@@ -3,7 +3,7 @@
     display: inline-block;
     flex-shrink: 0;
     overflow: visible;
-    color: var(--k1, var(--k, #6C4DFF));
+    color: var(--k1, currentColor);
     shape-rendering: geometricPrecision;
     transition: color 350ms cubic-bezier(.65, 0, .35, 1);
     --e: cubic-bezier(.34, 1.56, .64, 1);
@@ -14,9 +14,9 @@
     transform-origin: center;
 }
 .kinetic-icon[data-theme='dark'] {
-    color: var(--k1, #A090FF);
+    color: var(--k1, currentColor);
 }
-.kinetic-icon:is(.h, :focus-visible, .on) .kinetic-glyph {
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon) .kinetic-glyph {
     animation: kinetic-hover 650ms cubic-bezier(.16, 1, .3, 1);
 }
 @keyframes kinetic-hover {
@@ -61,7 +61,7 @@
 @keyframes kinetic-fk{to{transform:scaleY(1.7)}}
 @keyframes kinetic-rise{0%{transform:translateY(6px);opacity:0}40%{opacity:1}100%{transform:translateY(-4px);opacity:0}}
 @keyframes kinetic-sw{40%{transform:rotate(-18deg)}}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .h-roof{animation:kinetic-hop .8s ease-in-out var(--n,infinite)}
 & .h-door{transform-origin:50% 100%;animation:kinetic-gr .8s ease-out var(--n,infinite)}
 & .s-g{animation:kinetic-orb 1.2s linear var(--n,infinite)}
@@ -127,7 +127,7 @@
 @keyframes kinetic-ty{0%{transform:scaleX(0)}60%,100%{transform:scaleX(1)}}
 @keyframes kinetic-hv{0%,60%,100%{transform:translateY(0)}30%{transform:translateY(-2.2px)}}
 @keyframes kinetic-shp{0%{transform:scale(.88)}40%{transform:scale(1.1)}65%,100%{transform:scale(1)}}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .h-roof{animation:kinetic-hop2 1.4s var(--s) var(--n,infinite)}
 & .h-door{transform-origin:50% 100%;animation:kinetic-gr2 1.4s var(--s) var(--n,infinite)}
 & .b-g{animation:kinetic-ring2 1.7s ease-in-out var(--n,infinite)}
@@ -173,7 +173,7 @@
 @keyframes kinetic-bub{0%,100%{transform:scale(1)}50%{transform:scale(1.07,.94)}}
 @keyframes kinetic-cdb{0%,100%{transform:scale(1)}50%{transform:scale(1.06) translateY(-1px)}}
 @keyframes kinetic-orb2{0%,100%{transform:translate(0,-2px) scale(1)}25%{transform:translate(2px,0) scale(1.1)}50%{transform:translate(0,2px) scale(1)}75%{transform:translate(-2px,0) scale(1.1)}}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .ob-g{animation:none}
 & .ob-w{animation:kinetic-rp 1.2s ease-out var(--n,infinite)}
 & .ob-e{animation:kinetic-oe 1.8s linear var(--d,0s) var(--n,infinite)}
@@ -210,7 +210,7 @@
 @keyframes kinetic-wx{0%{transform:translateX(0);opacity:1}35%{transform:translateX(12px);opacity:0}36%{transform:translateX(-10px);opacity:0}70%,100%{transform:translateX(0);opacity:1}}
 @keyframes kinetic-ci{0%,70%,100%{transform:translateX(0)}25%{transform:translateX(4.5px)}40%{transform:translateX(3px)}}
 @keyframes kinetic-co{0%,70%,100%{transform:translateX(0)}25%{transform:translateX(-4.5px)}40%{transform:translateX(-3px)}}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .h-roof{animation:kinetic-dr2 1.8s var(--s) var(--n,infinite)}
 & .h-bd{animation:kinetic-dr2 1.8s var(--s) .15s both var(--n,infinite)}
 & .s-g{animation:none}
@@ -255,7 +255,7 @@
 @keyframes kinetic-scn{0%,100%{transform:translateY(-5px);opacity:0}15%{opacity:1}50%{transform:translateY(5px);opacity:1}65%{opacity:0}}
 @keyframes kinetic-cmp{0%,10%{transform:scaleX(1)}40%,65%{transform:scaleX(.4)}90%,100%{transform:scaleX(1)}}
 @keyframes kinetic-grw{0%,10%{transform:scaleX(1)}40%,65%{transform:scaleX(1.6)}90%,100%{transform:scaleX(1)}}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .h-roof{animation:kinetic-hop2 1.4s var(--s) var(--n,infinite)}
 & .h-bd{animation:none}
 & .sp-b{animation:kinetic-sp2 1.8s var(--s) var(--n,infinite)}
@@ -290,7 +290,7 @@
 @keyframes kinetic-lt{0%,24%{transform:translateY(6px);opacity:0}36%{opacity:1}50%,64%{transform:translateY(0);opacity:1}76%{transform:translateY(6px);opacity:1}80%,100%{transform:translateY(6px);opacity:0}}
 @keyframes kinetic-mld2{0%,26%{transform:scale(0)}38%{transform:scale(1.5)}50%,100%{transform:scale(1)}}
 .kinetic-icon .ml-l{opacity:0}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .ml-f{transform-origin:50% 0;animation:kinetic-fo 2s var(--s) var(--n,infinite)}
 & .ml-l{animation:kinetic-lt 2s var(--s) var(--n,infinite)}
 & .ml-d{animation:kinetic-mld2 2s var(--e) var(--n,infinite)}
@@ -309,7 +309,7 @@
 .kinetic-icon .tn-c{stroke-dasharray:.14 .86;stroke-width:2.4;opacity:0}
 .kinetic-icon .rd-p{opacity:.45}
 .kinetic-icon .sx-h{transform-origin:0 50%;transform:scaleX(0);opacity:.3}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .tn-p{animation:kinetic-spd 2.4s ease-in-out var(--n,infinite)}
 & .tn-s{animation:kinetic-idea 2.4s ease-in-out var(--n,infinite)}
 & .tn-c{opacity:1;animation:kinetic-lp 2.4s linear var(--n,infinite)}
@@ -344,7 +344,7 @@
 @keyframes kinetic-cur{0%{transform:translateX(-7px)}70%,100%{transform:translateX(-2px)}}
 .kinetic-icon .em-r,.kinetic-icon .rg-b{opacity:0}
 .kinetic-icon .mm-p{stroke-dasharray:3.5}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .sp-s{animation:kinetic-spk 2.2s var(--e) var(--d,0s) var(--n,infinite)}
 & .sp-t{animation:kinetic-spk 2.2s var(--e) .5s var(--n,infinite)}
 & .n-l{stroke-dasharray:1 2;animation:kinetic-fl .7s linear var(--n,infinite)}
@@ -389,7 +389,7 @@
 @keyframes kinetic-lsa{0%{transform:scale(.7);opacity:.9}100%{transform:scale(1.5);opacity:0}}
 @keyframes kinetic-mic{0%,100%{transform:scale(1)}50%{transform:scale(1.08,1.03)}}
 .kinetic-icon .ls-w{opacity:0}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .ob-e{animation:kinetic-oe2 2s linear var(--d,0s) var(--n,infinite)}
 & .ob-w{animation:kinetic-rp3 1.6s ease-out var(--n,infinite)}
 & .ts-b{animation:kinetic-tsb 2.6s var(--e) var(--d,0s) var(--n,infinite)}
@@ -413,7 +413,7 @@
 @keyframes kinetic-agl{0%,12%{transform:none}25%,40%{transform:translate(1.7px,-.9px)}55%,70%{transform:translate(-1.7px,.9px)}85%,100%{transform:none}}
 @keyframes kinetic-twst{0%,100%{transform:scaleY(1)}50%{transform:scaleY(-1)}}
 .kinetic-icon .hx-p{stroke-dasharray:.14 .86;stroke-width:2.6;opacity:0}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .el-a{animation:kinetic-ela 2.2s linear var(--n,infinite)}
 & .el-b{animation:kinetic-elb 2.2s linear -.73s var(--n,infinite)}
 & .el-c{animation:kinetic-elc 2.2s linear -1.47s var(--n,infinite)}
@@ -441,7 +441,7 @@
 @keyframes kinetic-cxf{0%,100%{transform:scaleY(.15)}45%,55%{transform:scaleY(1)}75%{transform:scaleY(.5)}}
 @keyframes kinetic-dnr{0%,60%{transform:scale(.5);opacity:0}75%{transform:scale(1);opacity:1}100%{transform:scale(1.25);opacity:0}}
 @keyframes kinetic-rtg{0%{transform:rotate(0)}60%,100%{transform:rotate(-360deg)}}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .ik-a{animation:kinetic-ikd 1.8s var(--s) var(--n,infinite)}
 & .ik-t{transform-origin:50% 100%;animation:kinetic-ikt 1.8s var(--s) var(--n,infinite)}
 & .ik-w{animation:kinetic-rp2 1.8s ease-out var(--n,infinite)}
@@ -482,7 +482,7 @@
 @keyframes kinetic-rlg{0%,20%{transform:rotate(0)}60%,100%{transform:rotate(180deg)}}
 @keyframes kinetic-rls{0%{transform:translateY(-3px);opacity:0}30%{opacity:1}100%{transform:translateY(4px);opacity:0}}
 .kinetic-icon .pm-f{transform:scaleX(0)}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .er-t{animation:kinetic-ers 1.4s ease-in-out var(--n,infinite)}
 & .er-d{animation:kinetic-pu2 1.4s ease-in-out var(--n,infinite)}
 & .st-r{animation:kinetic-dr2 1.8s var(--s) var(--n,infinite)}
@@ -520,7 +520,7 @@
 @keyframes kinetic-kx12c{0%,100%{transform:scale(1)}40%{transform:scale(.88)}}
 @keyframes kinetic-kx14c{0%,5%{transform:scale(.15)}35%{transform:scale(1.12)}50%,85%{transform:scale(1)}100%{transform:scale(.15)}}
 .kinetic-icon .x14-w{opacity:0}
-.kinetic-icon:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .x1-d{animation:kinetic-kx1 1.6s var(--s) var(--n,infinite)}
 & .x1-b{transform-origin:50% 100%;animation:kinetic-kb1 1.6s var(--s) var(--n,infinite)}
 & .x2-s{animation:kinetic-kx2 1.6s var(--s) var(--n,infinite) alternate}
@@ -553,7 +553,7 @@
 }
 .kinetic-icon .ac{stroke:var(--k)}
 .kinetic-icon .fa{fill:var(--k)}
-.kinetic-icon:is(.h,:focus-visible,.on) .ic *{will-change:transform}
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon) .ic *{will-change:transform}
 .grid .t{border:1px solid var(--ln);border-radius:18px;box-shadow:none;padding-top:22px;background:var(--sf);transition:transform .2s var(--s),box-shadow .2s,border-color .2s}
 .grid .t:active{transform:scale(.97)}
 @media(hover:hover){.grid .t:hover{color:var(--tx);border-color:var(--k);transform:translateY(-2px);box-shadow:0 10px 22px -12px color-mix(in srgb,var(--k) 60%,transparent)}}
@@ -586,7 +586,7 @@
 @keyframes kinetic-sr{to{transform:rotate(360deg)}}
 @keyframes kinetic-tgk{0%,15%{transform:translateX(0)}35%{transform:translateX(9.5px)}42%,70%{transform:translateX(8.5px)}85%{transform:translateX(-1px)}95%,100%{transform:translateX(0)}}
 @keyframes kinetic-tgf{0%,15%,90%,100%{fill:color-mix(in srgb,var(--k) 20%,transparent)}35%,70%{fill:var(--k)}}
-.t:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .wf{animation:kinetic-wfp 1.6s ease-in-out var(--d,0s) var(--n,infinite)}
 & .bt-f{transform-origin:0 50%;animation:kinetic-chg 2s var(--s) var(--n,infinite)}
 & .lk-s{transform-origin:100% 100%;animation:kinetic-ulk 2.2s var(--e) var(--n,infinite)}
@@ -600,8 +600,8 @@
 & .tg-k{animation:kinetic-tgk 2.2s var(--s) var(--n,infinite)}
 & .tg-t{animation:kinetic-tgf 2.2s var(--s) var(--n,infinite)}
 }
-.kinetic-icon:is(.h,:focus-visible,.on){--k:var(--aa)}
-main:not([data-state=success],[data-state=error]) .t:is(.h,:focus-visible,.on) .ic{color:var(--al)}
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){--k:var(--aa)}
+main:not([data-state=success],[data-state=error]) :is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon) .ic{color:var(--al)}
 @keyframes kinetic-vwa{0%{opacity:0;transform:translateX(-3px) scale(.7)}40%,80%{opacity:1;transform:none}100%{opacity:0}}
 @keyframes kinetic-spkx{0%,100%{transform:scale(1)}15%{transform:scale(1.1)}35%{transform:scale(1)}}
 @keyframes kinetic-bea{0%,100%{transform:translateY(0) rotate(0)}25%{transform:translateY(-2px) rotate(-5deg)}50%{transform:translateY(0) rotate(0)}75%{transform:translateY(-1.5px) rotate(5deg)}}
@@ -627,7 +627,7 @@ main:not([data-state=success],[data-state=error]) .t:is(.h,:focus-visible,.on) .
 @keyframes kinetic-rnf{0%{transform:translateY(-3px);opacity:0}30%{opacity:1}100%{transform:translateY(4px);opacity:0}}
 @keyframes kinetic-snq{0%{transform:rotate(0) scale(1)}50%{transform:rotate(45deg) scale(1.12)}100%{transform:rotate(90deg) scale(1)}}
 .mcr,.gfc{opacity:0}
-.t:is(.h,:focus-visible,.on){
+:is(.kinetic-icon:is(.h,:focus-visible,.on),:is(button:not(:disabled),a,[role=button],.navbar-item,.workbench-tab,.policy-tag-chip,.nav-toggle-btn,.control-btn,.suggestion-card,.chat-session-item,.accent-swatch-btn):is(:hover,:focus-visible) .kinetic-icon){
 & .vs{transform-origin:0 50%;animation:kinetic-spkx 1.2s ease-out var(--n,infinite)}
 & .vw{animation:kinetic-vwa 1.4s ease-out var(--d,0s) var(--n,infinite)}
 & .mug{animation:kinetic-bea 1.2s ease-in-out var(--n,infinite)}

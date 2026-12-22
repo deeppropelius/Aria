@@ -142,8 +142,16 @@ export class TTSService {
     }
 
     async synthesize(text, { voice = null, rate = 1.0, pitch = 1.0 } = {}) {
-        const clean = String(text || '').trim();
-        if (!clean) throw new Error('Empty text for TTS');
+        const normalized = String(text || '')
+            .replace(/\r\n?/g, '\n')
+            .split('\n')
+            .map(line => line.trim())
+            .filter(Boolean)
+            .map(line => (/[.!?,:;…]$/.test(line) ? line : `${line}.`))
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        if (!normalized) throw new Error('Empty text for TTS');
 
         await this.ensureStarted();
         const id = crypto.randomUUID();
@@ -156,7 +164,7 @@ export class TTSService {
             this._pending.set(id, { resolve, reject, timer });
             this._worker.stdin.write(JSON.stringify({
                 id,
-                text: clean,
+                text: normalized,
                 voice: voice || this._defaultVoice,
                 rate,
                 pitch,

@@ -11,6 +11,7 @@ import { WindowMonitor } from './WindowMonitor.js';
 import { ScreenCapture } from './ScreenCapture.js';
 import { OCRService } from './OCRService.js';
 import { VisionService } from './VisionService.js';
+import { toScreenOcrElements } from './VisionCoordinates.js';
 
 export class VisualContextManager {
     constructor() {
@@ -21,6 +22,7 @@ export class VisualContextManager {
         this.ocrService = new OCRService();
         this.visionService = new VisionService();
         this._latestContext = null;
+        this._lastWorkspaceDir = null;
     }
 
     getStatus() {
@@ -44,7 +46,7 @@ export class VisualContextManager {
     stop({ deleteTemp = false } = {}) {
         const status = this.permissions.disable();
         if (deleteTemp) {
-            this.screenCapture.clearTempFiles();
+            this.screenCapture.clearTempFiles({ workspaceDir: this._lastWorkspaceDir || process.cwd() });
             this.cache.clear();
             this._latestContext = null;
         }
@@ -60,6 +62,7 @@ export class VisualContextManager {
     }
 
     async captureOnly(workspaceDir, options = {}) {
+        this._lastWorkspaceDir = workspaceDir;
         const gate = this.permissions.isAllowedToCapture({ ignoreEnabledFlag: !!options.explicit });
         if (!gate.allowed) {
             const err = new Error(gate.reason);
@@ -78,8 +81,24 @@ export class VisualContextManager {
 
         const captureOpts = {
             ...options,
-            activeWindowBounds: options.activeWindowOnly && activeWindow?.bounds ? activeWindow.bounds : null,
+            persistCaptures: this.permissions.persistCaptures,
+            maxCaptures: this.permissions.maxTempCaptures,
+            activeWindowBounds: (
+                options.activeWindowOnly
+                || this.permissions.captureMode === 'active_window'
+            ) && activeWindow?.bounds ? activeWindow.bounds : null,
         };
+        if (this.permissions.captureMode === 'monitor' && activeWindow?.bounds) {
+            try {
+                const monitors = await this.screenCapture.listMonitors();
+                const cx = activeWindow.bounds.x + activeWindow.bounds.width / 2;
+                const cy = activeWindow.bounds.y + activeWindow.bounds.height / 2;
+                const monitor = monitors.find(m =>
+                    cx >= m.x && cx < m.x + m.width && cy >= m.y && cy < m.y + m.height
+                );
+                if (monitor) captureOpts.monitorIndex = monitor.index;
+            } catch {}
+        }
         const record = await this.screenCapture.capture(workspaceDir, captureOpts);
         const safeShot = this._stripPaths(record);
         bus.emit(AGENT_EVENTS.VISION_CAPTURED, { screenshot: safeShot, activeWindow });
@@ -97,6 +116,7 @@ export class VisualContextManager {
             ocr = await this.ocrService.extractText(record, {
                 preferCloud: !!options.preferCloud,
                 allowCloud: this.permissions.allowCloudOcr,
+                allowLocal: this.permissions.allowLocalOcr,
                 workspaceDir,
                 signal: options.signal || null,
             });
@@ -107,7 +127,7 @@ export class VisualContextManager {
             enabled: this.permissions.enabled,
             activeWindow,
             screenshot,
-            ocr: this._compactOcr(ocr),
+            ocr: this._compactOcr(ocr, record),
             cacheHit,
             timestamp: Date.now(),
         };
@@ -127,6 +147,7 @@ export class VisualContextManager {
             ocr = await this.ocrService.extractText(record, {
                 preferCloud: !!options.preferCloudOcr,
                 allowCloud: this.permissions.allowCloudOcr,
+                allowLocal: this.permissions.allowLocalOcr,
                 workspaceDir,
                 signal: options.signal || null,
             });
@@ -169,7 +190,7 @@ export class VisualContextManager {
             enabled: this.permissions.enabled,
             activeWindow,
             screenshot,
-            ocr: this._compactOcr(ocr),
+            ocr: this._compactOcr(ocr, record),
             vision,
             vlmCircuit: this.visionService.getCircuitStatus(),
             cache: { ocrHit: ocrCacheHit, visionHit: visionCacheHit },
@@ -211,7 +232,7 @@ export class VisualContextManager {
         return safe;
     }
 
-    _compactOcr(ocr) {
+    _compactOcr(ocr, captureRecord = null) {
         if (!ocr) return { ok: false, text: '', elements: [], elementCount: 0 };
         return {
             ok: !!ocr.ok,
@@ -220,7 +241,9 @@ export class VisualContextManager {
             text: (ocr.text || '').slice(0, 6000),
             elementCount: ocr.elementCount ?? (ocr.elements?.length || 0),
             // Keep top 120 word boxes in WS payload to avoid huge JSON frames
-            elements: Array.isArray(ocr.elements) ? ocr.elements.slice(0, 120) : [],
+            elements: toScreenOcrElements(ocr.elements?.slice(0, 120), captureRecord, {
+                resized: ocr.provider === 'nvidia-paddleocr',
+            }),
             durationMs: ocr.durationMs ?? 0,
             error: ocr.error || null,
         };

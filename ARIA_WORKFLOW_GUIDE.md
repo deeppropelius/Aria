@@ -56,7 +56,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **1. InputParser** | `server/src/layers/InputParser.js` | Checks for exact built-in commands (`exit`, `/models`, `/profile`, `/clear`, `/help`, `/status`) and prefix commands (`/run `, `/install `, `/pull `, `/workspace `, `/search `). Otherwise passes `rawInput` forward as `ctx.enrichedPrompt`. | `input:builtin`, `input:received` |
 | **2. ContextManager** | `server/src/layers/ContextManager.js` | Loads `memory.json` and `user_data.json`. Selects up to 8 relevant history messages (last 4 + top matches using recency `0.6` + keyword overlap `0.4`). Scans the workspace tree (cached 10s, depth 2, up to 40 lines per text file) and builds `India Time & Season Context`. | `context:built`, `context:snapshot_cached` |
-| **3. RouterLayer** | `server/src/layers/RouterLayer.js` | First runs zero-latency regex **Pre-Router** checks (bug/complaint, document creation, CLI version check, complex coding, image generation). If none match, calls `routerModel` to classify into one of 6 modes: `reactive`, `complex`, `terminal`, `feature`, `document`, or `subagent`. | `router:pre_hit`, `router:decided`, `router:low_confidence` |
+| **3. RouterLayer** | `server/src/layers/RouterLayer.js` | Calls `routerModel` for every normal prompt; the model selects the execution mode and structured tool parameters, including desktop actions, open-tab inspection, and Windows notification content. | `router:decided`, `router:low_confidence` |
 | **4. ExecutionLayer** | `server/src/layers/ExecutionLayer.js` | Runs the mode-specific engine (see Section 3 below) and sets `ctx.finalOutput`. | `exec:started`, `exec:tool_called`, `exec:done`, `stream:token`, `stream:done` |
 | **5. ReflectionLayer** | `server/src/layers/ReflectionLayer.js` | Writes the run summary to `server/execution_trace.json` (max 50 entries), appends user/assistant messages to `server/memory.json` (max 50 entries), and asynchronously triggers `_extractProfile()` via `routerModel` to update `server/user_data.json`. | *(updates profile -> `system:profile_updated`)* |
 | **6. OutputLayer** | `server/src/layers/OutputLayer.js` | Formats terminal divider output and emits `output:ready`, which tells the React UI to finalize the `ai-pending` bubble. | `output:ready` |
@@ -68,6 +68,9 @@ flowchart TD
 ```mermaid
 flowchart TD
     Route["RouterLayer Decision"] --> R["reactive: Streaming Chat"]
+    Route --> N["notification: Windows Notification"]
+    Route --> BT["desktop_tabs: Read-Only Tab Report"]
+    Route --> G["desktop: AI-Planned GUI Actions"]
     Route --> T["terminal: Plan -> Run -> Verify -> Retry"]
     Route --> C["complex: Autonomous Coding Loop"]
     Route --> D["document: Multi-Section DOCX + Images"]
@@ -79,7 +82,7 @@ flowchart TD
    - Sends system header + last 5 messages + prompt to `callOllamaStream(..., MODELS.REACTIVE)`.
    - Streams tokens to the UI via `stream:token` events.
 2. **`terminal` (`_handleTerminal`)**:
-   - Up to 3 attempts. Either runs a pre-routed `DIRECT_CMD:` or asks `complexModel` for a PowerShell command JSON.
+   - Up to 3 attempts. Asks `complexModel` to plan a command, then verifies the result and retries with error context.
    - Checks command prefix against `ALLOWED_PREFIXES`, runs `execSync`, and verifies output with `MODELS.REACTIVE`.
    - If output contains `Error:`, `Exception:`, or `Traceback`, asks `complexModel` for a file-edit tool call to self-heal and retry.
 3. **`complex` (`_handleComplex`)**:
@@ -91,7 +94,13 @@ flowchart TD
    - Generates each section iteratively (text + `image_prompt`), refines `image_prompt` via `routerModel`, writes `temp_topics.json` + `compile_doc.py` into `workspaceDir`, and runs Python (`python-docx` + parallel threads calling NVIDIA FLUX.1-schnell / SD 3.5 Large) to build `<workspaceDir>/docx/<name>.docx` (with Markdown fallback if Python fails).
 5. **`feature` (`_handleFeature`)**:
    - Calls `pluginManager.execute(featureName, featureParams, ctx.workspaceDir)` for registered plugins (`websearch`, `generate_image`, `timer`, `install`, `ollama_pull`, `run_command`, `file_reader`).
-6. **`subagent` (`_handleSubagent`)**:
+6. **`desktop` (`_handleDesktop`)**:
+   - Uses the desktop planner model to choose and run grounded GUI actions through the dynamic stage-based `DesktopPipeline`.
+7. **`desktop_tabs` (`_handleDesktopTabs`)**:
+   - Reads and reports open tabs only when selected by the router model.
+8. **`notification` (`_handleWindowsNotification`)**:
+   - Displays a Windows notification using the message body selected by the router model.
+9. **`subagent` (`_handleSubagent`)**:
    - Uses `SubagentManager.executeParallel()` (`server/src/core/SubagentManager.js`) to run `subTasks` concurrently on `MODELS.COMPLEX`, then aggregates results with `MODELS.REACTIVE`.
 
 ---
@@ -110,11 +119,13 @@ flowchart TD
 
 The Settings page can enable browser desktop notifications and spoken status announcements for completed or failed Aria tasks. Alerts are emitted only while the page is hidden; desktop notifications require browser permission, and speech uses the browser's built-in speech synthesis. Notification text is intentionally generic.
 
-To announce notifications from WhatsApp or Slack, build and run the packaged Windows companion in `windows/AriaNotificationCompanion`. It requests Windows' `userNotificationListener` permission, filters the selected apps, and speaks only the app name; it does not read or store notification contents. The companion window and taskbar use app icons generated from `public/star.svg`. By default, each selected notification produces both an Aria-branded Windows toast and a custom topmost popup using the same logo. The popup appears at the top-right so it does not cover Windows' bottom-right toast; each style can be toggled independently, and the companion includes a test button. It remembers the selected apps and display styles. Keep it running (it can be minimized); closing it stops listening. Building requires the .NET 8 SDK, Windows App SDK, and MSIX packaging tools. Select x64 in Visual Studio 2022; the project bundles the .NET and Windows App SDK runtimes so the companion does not require separate runtime installation. Windows must grant notification access before listening starts.
+The **Default Windows Notification** setting controls direct Windows-notification requests: enabled uses the standard Windows toast with Aria's star logo; disabled uses the custom Aria popup. This preference is saved with the profile. Notification text may include `{my name}`, which is replaced with the saved profile name; if no name is configured, Aria reports that it cannot complete the substitution.
+
+To announce notifications from WhatsApp or Slack, build and run the packaged Windows companion in `windows/AriaNotificationCompanion`. It requests Windows' `userNotificationListener` permission, filters the selected apps, and speaks only the app name; it does not read or store notification contents. Windows and browser notifications use `public/aria-star.png`; the companion window and taskbar use app icons generated from `public/star.svg`. By default, each selected notification produces both an Aria-branded Windows toast and a custom topmost popup using the same logo. The popup appears at the top-right so it does not cover Windows' bottom-right toast; each style can be toggled independently, and the companion includes a test button. It remembers the selected apps and display styles. Keep it running (it can be minimized); closing it stops listening. Building requires the .NET 8 SDK, Windows App SDK, and MSIX packaging tools. Select x64 in Visual Studio 2022; the project bundles the .NET and Windows App SDK runtimes so the companion does not require separate runtime installation. Windows must grant notification access before listening starts.
 
 ### Key WebSocket Messages
 - **Client -> Server:** `chat:message`, `chat:stop`, `chat:sync_history`, `ping`, `settings:update_workspace`, `settings:update_profile`, `settings:clear_memory`, `settings:pull_model`, `workbench:list_files`, `workbench:run_terminal_command`, `workbench:kill_terminal_command`, `workbench:save_file`, `workbench:create_file`, `workbench:delete_file`, `workbench:execute_tool`.
-- **Server -> Client:** `system:sync`, `pong`, `chat:queued`, `log`, `stream:token`, `stream:done`, `input:received`, `context:built`, `router:pre_hit`, `router:decided`, `exec:tool_called`, `exec:done`, `reflect:verification_done`, `output:ready`, `system:error`, `system:profile_updated`, `system:workspace_changed`, `system:memory_cleared`, `settings:installed_models`, `settings:pull_model_done`, `workbench:*`.
+- **Server -> Client:** `system:sync`, `pong`, `chat:queued`, `log`, `stream:token`, `stream:done`, `input:received`, `context:built`, `router:decided`, `exec:tool_called`, `exec:done`, `reflect:verification_done`, `output:ready`, `system:error`, `system:profile_updated`, `system:workspace_changed`, `system:memory_cleared`, `settings:installed_models`, `settings:pull_model_done`, `workbench:*`.
 
 ---
 

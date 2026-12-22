@@ -319,7 +319,7 @@ class ModelScoreManager {
      * Ranks candidates using health score, cooldown state, provider preference,
      * and rolling latency. Preserves each candidate's original pool tierIndex.
      */
-    rankCandidates(candidates = [], role = 'REACTIVE', preferredProvider = null) {
+    rankCandidates(candidates = [], role = 'REACTIVE', preferredProvider = null, preferredModel = null) {
         if (!Array.isArray(candidates) || candidates.length <= 1) {
             return candidates.map((c, idx) => ({ ...c, tierIndex: c.tierIndex ?? idx }));
         }
@@ -345,6 +345,9 @@ class ModelScoreManager {
             if (a.isCoolingDown !== b.isCoolingDown) return a.isCoolingDown ? 1 : -1;
             if (!a.isCoolingDown) {
                 if (a.providerRank !== b.providerRank) return a.providerRank - b.providerRank;
+                const aPreferred = a.candidate.model === preferredModel;
+                const bPreferred = b.candidate.model === preferredModel;
+                if (aPreferred !== bPreferred) return aPreferred ? -1 : 1;
                 if (Math.abs(b.rankScore - a.rankScore) > 0.01) return b.rankScore - a.rankScore;
                 return a.idx - b.idx;
             }

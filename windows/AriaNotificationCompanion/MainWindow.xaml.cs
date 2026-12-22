@@ -266,17 +266,18 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            var message = System.Security.SecurityElement.Escape($"You have a notification from {sourceName}.") ?? string.Empty;
-            var content = new XmlDocument();
-            content.LoadXml(
-                $"<toast><visual><binding template=\"ToastGeneric\"><text>Aria</text><text>{message}</text></binding></visual></toast>");
-            var notifier = ToastNotificationManager.CreateToastNotifier();
+            var notifier = App.CreateToastNotifier();
             if (notifier.Setting != NotificationSetting.Enabled)
             {
                 StatusText.Text = "Windows toasts are disabled for Aria in Windows notification settings.";
                 return;
             }
 
+            var message = System.Security.SecurityElement.Escape(
+                $"You have a notification from {sourceName}.") ?? string.Empty;
+            var content = new XmlDocument();
+            content.LoadXml(
+                $"<toast><visual><binding template=\"ToastGeneric\"><image placement=\"appLogoOverride\" src=\"ms-appx:///Assets/AriaStar.png\" hint-crop=\"circle\"/><text>{message}</text></binding></visual></toast>");
             notifier.Show(new ToastNotification(content));
         }
         catch (Exception error)

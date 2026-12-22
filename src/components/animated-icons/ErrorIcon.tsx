@@ -8,7 +8,7 @@ export function ErrorIcon(props: ErrorIconProps) {
         <AnimatedIcon
             {...props}
             iconName="error"
-            markup={"<path class=\"er-t\" d=\"M12 3.5 21.5 20h-19z\"/><path class=\"er-t ac\" d=\"M12 10v4\"/><circle class=\"er-d fa\" cx=\"12\" cy=\"17\" r=\".9\"/>"}
+            markup={"<circle class=\"er-t\" cx=\"12\" cy=\"12\" r=\"9\" style=\"fill:none\"/><path class=\"er-t\" d=\"m9.2 9.2 5.6 5.6M14.8 9.2l-5.6 5.6\"/>"}
         />
     );
 }

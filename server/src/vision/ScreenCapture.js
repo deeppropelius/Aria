@@ -5,6 +5,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
@@ -13,16 +14,69 @@ import { fileURLToPath } from 'url';
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CAPTURE_SCRIPT = path.join(__dirname, 'scripts', 'capture_screen.py');
+const CAPTURE_TTL_MS = 24 * 60 * 60_000;
+const CAPTURE_FILE_PATTERN = /^(capture_\d+_[a-f0-9]+)(?:_vlm)?\.(?:png|jpg)$/i;
+
+export function pruneCaptureFiles(dir, { maxCaptures = 10, maxAgeMs = Infinity, now = Date.now() } = {}) {
+    if (!fs.existsSync(dir)) return 0;
+    const captures = new Map();
+    for (const name of fs.readdirSync(dir)) {
+        const match = CAPTURE_FILE_PATTERN.exec(name);
+        if (!match) continue;
+        const filePath = path.join(dir, name);
+        let mtimeMs;
+        try {
+            mtimeMs = fs.statSync(filePath).mtimeMs;
+        } catch {
+            continue;
+        }
+        const capture = captures.get(match[1]) || { files: [], mtimeMs };
+        capture.files.push(filePath);
+        capture.mtimeMs = Math.max(capture.mtimeMs, mtimeMs);
+        captures.set(match[1], capture);
+    }
+
+    let removed = 0;
+    const remaining = [];
+    for (const capture of captures.values()) {
+        if (Number.isFinite(maxAgeMs) && now - capture.mtimeMs > maxAgeMs) {
+            for (const filePath of capture.files) {
+                try {
+                    fs.unlinkSync(filePath);
+                    removed += 1;
+                } catch {}
+            }
+        } else {
+            remaining.push(capture);
+        }
+    }
+
+    remaining.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    const keepCount = Math.max(0, Math.floor(maxCaptures));
+    for (const capture of remaining.slice(keepCount)) {
+        for (const filePath of capture.files) {
+            try {
+                fs.unlinkSync(filePath);
+                removed += 1;
+            } catch {}
+        }
+    }
+    return removed;
+}
 
 export class ScreenCapture {
     constructor({ tempDir = null, maxHistory = 10 } = {}) {
-        this._tempDir = tempDir;
+        this._tempDir = tempDir || path.join(os.tmpdir(), 'aria-vision-captures');
         this._maxHistory = maxHistory;
+        this._tempTtlMs = CAPTURE_TTL_MS;
         this._history = []; // [{ id, filePath, filename, timestamp, width, height, monitorIndex, region, hash, sizeBytes }]
+        pruneCaptureFiles(this._tempDir, { maxCaptures: this._maxHistory, maxAgeMs: this._tempTtlMs });
     }
 
-    getTempDir(workspaceDir) {
-        const dir = this._tempDir || path.join(workspaceDir, '.aria_vision_tmp');
+    getTempDir(workspaceDir, persistCaptures = false) {
+        const dir = persistCaptures
+            ? path.join(workspaceDir, '.aria_vision_captures')
+            : this._tempDir;
         if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
         return dir;
     }
@@ -62,7 +116,19 @@ ConvertTo-Json -InputObject @($list) -Compress
             throw new Error('ScreenCapture currently supports Windows only.');
         }
 
-        const dir = this.getTempDir(workspaceDir);
+        const persistCaptures = options.persistCaptures === true;
+        const maxCaptures = Number.isInteger(options.maxCaptures)
+            ? Math.max(1, options.maxCaptures)
+            : this._maxHistory;
+        const dir = this.getTempDir(workspaceDir, persistCaptures);
+        pruneCaptureFiles(dir, {
+            maxCaptures,
+            maxAgeMs: persistCaptures ? Infinity : this._tempTtlMs,
+        });
+        const legacyTempDir = path.join(workspaceDir, '.aria_vision_tmp');
+        if (legacyTempDir !== dir) {
+            pruneCaptureFiles(legacyTempDir, { maxCaptures, maxAgeMs: this._tempTtlMs });
+        }
         const id = `capture_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
         const filename = `${id}.png`;
         const filePath = path.join(dir, filename);
@@ -125,6 +191,7 @@ ConvertTo-Json -InputObject @($list) -Compress
             y: meta.y,
             monitorIndex,
             region,
+            persistent: persistCaptures,
             sizeBytes: pngBuf.length,
             vlmSizeBytes: fs.existsSync(jpegPath) ? fs.statSync(jpegPath).size : 0,
             hash,
@@ -133,17 +200,21 @@ ConvertTo-Json -InputObject @($list) -Compress
         };
 
         this._history.push(record);
-        this._enforceRetention();
+        this._enforceRetention(dir, maxCaptures, persistCaptures);
         return record;
     }
 
-    _enforceRetention() {
-        while (this._history.length > this._maxHistory) {
+    _enforceRetention(dir = this._tempDir, maxCaptures = this._maxHistory, persistCaptures = false) {
+        while (this._history.length > maxCaptures) {
             const oldest = this._history.shift();
             if (!oldest) continue;
             try { if (fs.existsSync(oldest.filePath)) fs.unlinkSync(oldest.filePath); } catch {}
             try { if (oldest.vlmPath && fs.existsSync(oldest.vlmPath)) fs.unlinkSync(oldest.vlmPath); } catch {}
         }
+        pruneCaptureFiles(dir, {
+            maxCaptures,
+            maxAgeMs: persistCaptures ? Infinity : this._tempTtlMs,
+        });
     }
 
     getHistory() {
@@ -154,12 +225,18 @@ ConvertTo-Json -InputObject @($list) -Compress
         return this._history.length ? this._history[this._history.length - 1] : null;
     }
 
-    clearTempFiles() {
+    clearTempFiles({ workspaceDir = process.cwd() } = {}) {
         while (this._history.length) {
             const item = this._history.shift();
             try { if (fs.existsSync(item.filePath)) fs.unlinkSync(item.filePath); } catch {}
             try { if (item.vlmPath && fs.existsSync(item.vlmPath)) fs.unlinkSync(item.vlmPath); } catch {}
         }
+        const dirs = new Set([
+            this._tempDir,
+            path.join(workspaceDir, '.aria_vision_captures'),
+            path.join(workspaceDir, '.aria_vision_tmp'),
+        ]);
+        for (const dir of dirs) pruneCaptureFiles(dir, { maxCaptures: 0 });
     }
 }
 

@@ -17,6 +17,9 @@ from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 try:
     user32.SetProcessDPIAware()
 except Exception:
@@ -84,7 +87,8 @@ VK_MAP = {
     "backspace": 0x08, "bs": 0x08,
     "delete": 0x2E, "del": 0x2E,
     "home": 0x24, "end": 0x23,
-    "pageup": 0x21, "pagedown": 0x22,
+    "pageup": 0x21, "page_up": 0x21, "pgup": 0x21,
+    "pagedown": 0x22, "page_down": 0x22, "pgdn": 0x22,
     "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
     "f1": 0x70, "f2": 0x71, "f3": 0x72, "f4": 0x73,
     "f5": 0x74, "f6": 0x75, "f7": 0x76, "f8": 0x77,
@@ -108,12 +112,30 @@ def move_mouse(x, y):
     send_inputs([inp])
     user32.SetCursorPos(int(x), int(y))
 
-def click_at(x, y, button="left", clicks=1):
+def assert_target_foreground(step):
+    identity = step.get("groundedWindow") or {}
+    expected_handle = identity.get("handle")
+    expected_pid = identity.get("pid")
+    if expected_handle in (None, "") or expected_pid in (None, ""):
+        raise RuntimeError("Click refused: expected foreground window identity is missing.")
+    try:
+        expected_handle = int(str(expected_handle), 0)
+    except ValueError:
+        expected_handle = int(str(expected_handle), 10)
+    hwnd = user32.GetForegroundWindow()
+    process_id = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id))
+    if int(hwnd or 0) != expected_handle or int(process_id.value) != int(expected_pid):
+        raise RuntimeError("Click refused: the foreground window changed after target verification.")
+
+def click_at(x, y, button="left", clicks=1, expected_step=None):
     move_mouse(x, y)
     time.sleep(0.04)
     down_flag = MOUSEEVENTF_RIGHTDOWN if button == "right" else MOUSEEVENTF_LEFTDOWN
     up_flag = MOUSEEVENTF_RIGHTUP if button == "right" else MOUSEEVENTF_LEFTUP
     for _ in range(max(1, clicks)):
+        if expected_step is not None:
+            assert_target_foreground(expected_step)
         send_inputs([
             INPUT(type=INPUT_MOUSE, union=_INPUT_UNION(mi=MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=down_flag, time=0, dwExtraInfo=0))),
             INPUT(type=INPUT_MOUSE, union=_INPUT_UNION(mi=MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=up_flag, time=0, dwExtraInfo=0))),
@@ -509,13 +531,13 @@ def get_foreground_title():
 def run_action(step):
     act = step.get("action")
     if act in ("click", "click_element"):
-        click_at(int(step["x"]), int(step["y"]), button=step.get("button", "left"), clicks=1)
+        click_at(int(step["x"]), int(step["y"]), button=step.get("button", "left"), clicks=1, expected_step=step)
         return {"ok": True, "action": act, "x": int(step["x"]), "y": int(step["y"])}
     if act == "double_click":
-        click_at(int(step["x"]), int(step["y"]), button="left", clicks=2)
+        click_at(int(step["x"]), int(step["y"]), button="left", clicks=2, expected_step=step)
         return {"ok": True, "action": act, "x": int(step["x"]), "y": int(step["y"])}
     if act == "right_click":
-        click_at(int(step["x"]), int(step["y"]), button="right", clicks=1)
+        click_at(int(step["x"]), int(step["y"]), button="right", clicks=1, expected_step=step)
         return {"ok": True, "action": act, "x": int(step["x"]), "y": int(step["y"])}
     if act == "move_mouse":
         move_mouse(int(step["x"]), int(step["y"]))

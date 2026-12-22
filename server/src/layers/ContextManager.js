@@ -28,13 +28,19 @@ const DEFAULT_PROFILE = {
     user_name: 'Deep Rajput',
     operating_system: 'Windows',
     preferred_programming_languages: ['javascript', 'python'],
-    preferences: { theme: 'dark', taskNotifications: false, taskSpeech: false },
+    preferences: {
+        theme: 'dark',
+        taskNotifications: false,
+        taskSpeech: false,
+        defaultWindowsNotification: true,
+    },
     known_facts: [],
     agent_models: {
         ROUTER:   'poolside/laguna-xs-2.1',
+        DESKTOP:  'poolside/laguna-xs-2.1',
         REACTIVE: 'nvidia/nemotron-3.5-lightning-30b-a3b',
         COMPLEX:  'qwen/qwen4-35b-a3b',
-        VERIFY:   'bigcode/starcoder2-15b',
+        VERIFY:   'qwen/qwen4-35b-a3b',
         VISION:   'nvidia/nemotron-3.5-super-vl-120b-a12b',
         EMBED:    'nvidia/nemotron-3.5-embed-1b'
     }

@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { User, Folder, Download, ShieldAlert, CheckCircle, RefreshCw, Palette, Sparkles, Layers, Type, Volume2, Cpu, AlertTriangle, Database } from '../components/animated-icons/lucide';
+import { rankModelsByReliability } from '../utils/modelCatalog.js';
 
-function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels = [] }) {
+function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels = [], modelCatalogStatus = {}, modelScores = { scores: [] } }) {
     const [userName, setUserName] = useState(profile?.user_name || 'Deep Rajput');
     const [osName, setOsName] = useState(profile?.operating_system || 'Windows');
     const [workspacePath, setWorkspacePath] = useState(workspaceDir || '');
@@ -23,28 +24,47 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
     const [voicePitch, setVoicePitch] = useState(profile?.preferences?.voicePitch ?? 1.0);
     const [taskNotifications, setTaskNotifications] = useState(profile?.preferences?.taskNotifications ?? false);
     const [taskSpeech, setTaskSpeech] = useState(profile?.preferences?.taskSpeech ?? false);
+    const [defaultWindowsNotification, setDefaultWindowsNotification] = useState(
+        profile?.preferences?.defaultWindowsNotification ?? true
+    );
     const [notificationPermission, setNotificationPermission] = useState(() => (
         typeof window !== 'undefined' && 'Notification' in window
             ? window.Notification.permission
             : 'unsupported'
     ));
     const [notificationPermissionError, setNotificationPermissionError] = useState('');
+    const [refreshingModels, setRefreshingModels] = useState(false);
+    const [refreshRequestId, setRefreshRequestId] = useState(null);
+    const [modelRefreshError, setModelRefreshError] = useState('');
 
-    const [routerModel, setRouterModel] = useState(profile?.agent_models?.ROUTER || 'poolside/laguna-xs-2.1');
+    const [routerModel, setRouterModel] = useState(profile?.agent_models?.ROUTER || 'qwen/qwen4-35b-a3b');
     const [reactiveModel, setReactiveModel] = useState(profile?.agent_models?.REACTIVE || 'nvidia/nemotron-3.5-lightning-30b-a3b');
     const [complexModelName, setComplexModelName] = useState(profile?.agent_models?.COMPLEX || 'qwen/qwen4-35b-a3b');
-    const [verifyModelName, setVerifyModelName] = useState(profile?.agent_models?.VERIFY || 'bigcode/starcoder2-15b');
+    const [verifyModelName, setVerifyModelName] = useState(profile?.agent_models?.VERIFY || 'qwen/qwen4-35b-a3b');
  
     useEffect(() => {
         if (profile?.agent_models) {
             setTimeout(() => {
-                setRouterModel(profile.agent_models.ROUTER || 'poolside/laguna-xs-2.1');
+                setRouterModel(profile.agent_models.ROUTER || 'qwen/qwen4-35b-a3b');
                 setReactiveModel(profile.agent_models.REACTIVE || 'nvidia/nemotron-3.5-lightning-30b-a3b');
                 setComplexModelName(profile.agent_models.COMPLEX || 'qwen/qwen4-35b-a3b');
-                setVerifyModelName(profile.agent_models.VERIFY || 'bigcode/starcoder2-15b');
+                setVerifyModelName(profile.agent_models.VERIFY || 'qwen/qwen4-35b-a3b');
             }, 0);
         }
     }, [profile]);
+
+    useEffect(() => {
+        const handleModelsRefreshed = (event) => {
+            const result = event.detail || {};
+            if (refreshRequestId && result.requestId !== refreshRequestId) return;
+            if (!refreshRequestId && result.requestId) return;
+            setRefreshingModels(false);
+            setRefreshRequestId(null);
+            setModelRefreshError(result.refreshError || '');
+        };
+        window.addEventListener('settings:models_refreshed', handleModelsRefreshed);
+        return () => window.removeEventListener('settings:models_refreshed', handleModelsRefreshed);
+    }, [refreshRequestId]);
 
     useEffect(() => {
         if (profile) {
@@ -89,8 +109,35 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                     const newVal = profile.preferences?.taskSpeech ?? false;
                     return prev !== newVal ? newVal : prev;
                 });
+                setDefaultWindowsNotification(prev => {
+                    const newVal = profile.preferences?.defaultWindowsNotification ?? true;
+                    return prev !== newVal ? newVal : prev;
+                });
             }, 0);
         }
+    }, [profile]);
+
+    useEffect(() => {
+        const root = document.documentElement;
+        root.setAttribute('data-theme', themeMode || 'dark');
+        root.setAttribute('data-accent', accentColor || 'cyan');
+        root.setAttribute('data-glow', glowIntensity || 'normal');
+        root.setAttribute('data-density', density || 'normal');
+        const font = interfaceFont || 'Plus Jakarta Sans';
+        root.style.setProperty('--font-family-interface', font === 'JetBrains Mono' ? "'JetBrains Mono', monospace" : `'${font}', sans-serif`);
+    }, [themeMode, accentColor, glowIntensity, density, interfaceFont]);
+
+    useEffect(() => {
+        return () => {
+            const prefs = profile?.preferences || {};
+            const root = document.documentElement;
+            root.setAttribute('data-theme', prefs.theme || 'dark');
+            root.setAttribute('data-accent', prefs.accent || 'cyan');
+            root.setAttribute('data-glow', prefs.glow || 'normal');
+            root.setAttribute('data-density', prefs.density || 'normal');
+            const font = prefs.font || 'Plus Jakarta Sans';
+            root.style.setProperty('--font-family-interface', font === 'JetBrains Mono' ? "'JetBrains Mono', monospace" : `'${font}', sans-serif`);
+        };
     }, [profile]);
 
     const handlePullRecommendedModel = (modelName) => {
@@ -111,13 +158,53 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
         });
     };
 
-    const getOptionsForRole = (currentValue) => {
-        const names = installedModels.map(m => typeof m === 'string' ? m : m.name);
+    const getOptionsForRole = (currentValue, role) => {
+        const chatModels = installedModels.filter(model => typeof model === 'string' || model.supportsChat !== false);
+        const names = rankModelsByReliability(chatModels, modelScores?.scores, role)
+            .map(model => typeof model === 'string' ? model : model.name);
         if (currentValue && !names.includes(currentValue)) {
             return [currentValue, ...names];
         }
         return names.length > 0 ? names : [currentValue];
     };
+
+    const getModelOptionLabel = (name, role) => {
+        const model = installedModels.find(item => (typeof item === 'string' ? item : item.name) === name);
+        const provider = model?.provider || (name?.includes('/') ? 'nvidia' : 'ollama');
+        const score = modelScores?.scores?.find(item =>
+            item.provider === provider && item.role === role && item.model === name
+        );
+        if ((score?.cooldownRemainingSec || 0) > 0) return `${name} - cooling down`;
+        if ((score?.successes || 0) > 0) {
+            const rate = score.winRate == null ? '—' : `${score.winRate}%`;
+            return `${name} - ${rate} success`;
+        }
+        if ((score?.failures || 0) > 0) return `${name} - ${score.failures} recent failures`;
+        return name;
+    };
+
+    const handleRefreshModels = () => {
+        if (!connected || !wsRef?.current) return;
+        const requestId = `${Date.now()}`;
+        setRefreshingModels(true);
+        setRefreshRequestId(requestId);
+        setModelRefreshError('');
+        try {
+            wsRef.current.send(JSON.stringify({ type: 'settings:refresh_models', requestId }));
+        } catch (error) {
+            setRefreshingModels(false);
+            setRefreshRequestId(null);
+            setModelRefreshError(error instanceof Error ? error.message : String(error));
+        }
+    };
+
+    const catalogDescription = {
+        api: 'Live NVIDIA API catalog; model scores improve fallback ordering over time.',
+        stale: `Showing the last cached NVIDIA catalog. ${modelCatalogStatus.error || 'The latest refresh failed.'}`,
+        bundled: `NVIDIA API is unavailable; showing the bundled catalog. ${modelCatalogStatus.error || ''}`,
+        local: 'Showing models currently available from local Ollama.',
+        unavailable: modelCatalogStatus.error || 'No NVIDIA API key or local Ollama models were detected.',
+    }[modelCatalogStatus.source] || 'Catalog source has not been checked yet.';
 
     const formatSize = (bytes) => {
         if (!bytes) return 'N/A';
@@ -142,7 +229,8 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                 voiceRate: voiceRate,
                 voicePitch: voicePitch,
                 taskNotifications,
-                taskSpeech
+                taskSpeech,
+                defaultWindowsNotification
             }
         };
  
@@ -346,8 +434,8 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                                         value={routerModel} 
                                         onChange={(e) => setRouterModel(e.target.value)}
                                     >
-                                        {getOptionsForRole(routerModel).map(name => (
-                                            <option key={name} value={name}>{name}</option>
+                                        {getOptionsForRole(routerModel, 'ROUTER').map(name => (
+                                            <option key={name} value={name}>{getModelOptionLabel(name, 'ROUTER')}</option>
                                         ))}
                                     </select>
                                     
@@ -384,8 +472,8 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                                         value={reactiveModel} 
                                         onChange={(e) => setReactiveModel(e.target.value)}
                                     >
-                                        {getOptionsForRole(reactiveModel).map(name => (
-                                            <option key={name} value={name}>{name}</option>
+                                        {getOptionsForRole(reactiveModel, 'REACTIVE').map(name => (
+                                            <option key={name} value={name}>{getModelOptionLabel(name, 'REACTIVE')}</option>
                                         ))}
                                     </select>
                                     
@@ -422,8 +510,8 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                                         value={complexModelName} 
                                         onChange={(e) => setComplexModelName(e.target.value)}
                                     >
-                                        {getOptionsForRole(complexModelName).map(name => (
-                                            <option key={name} value={name}>{name}</option>
+                                        {getOptionsForRole(complexModelName, 'COMPLEX').map(name => (
+                                            <option key={name} value={name}>{getModelOptionLabel(name, 'COMPLEX')}</option>
                                         ))}
                                     </select>
                                     
@@ -460,8 +548,8 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                                         value={verifyModelName} 
                                         onChange={(e) => setVerifyModelName(e.target.value)}
                                     >
-                                        {getOptionsForRole(verifyModelName).map(name => (
-                                            <option key={name} value={name}>{name}</option>
+                                        {getOptionsForRole(verifyModelName, 'VERIFY').map(name => (
+                                            <option key={name} value={name}>{getModelOptionLabel(name, 'VERIFY')}</option>
                                         ))}
                                     </select>
                                     
@@ -522,15 +610,22 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
 
                 {/* Local Installed Models Library */}
                 <div className="settings-card-item col-span-2 library-card">
-                    <h3 className="settings-card-title"><Database size={16} /> Local Installed Models Library</h3>
-                    <p className="settings-section-desc">View and manage all models currently hosted on your local Ollama server.</p>
+                    <div className="model-catalog-heading">
+                        <h3 className="settings-card-title"><Database size={16} /> Model Catalog</h3>
+                        <button type="button" className="pull-model-btn" onClick={handleRefreshModels} disabled={!connected || refreshingModels}>
+                            <RefreshCw className={refreshingModels ? 'spin' : ''} size={14} />
+                            {refreshingModels ? 'Refreshing...' : 'Refresh Catalog'}
+                        </button>
+                    </div>
+                    <p className="settings-section-desc">{catalogDescription}</p>
+                    {modelRefreshError && <p className="form-help text-yellow">{`Catalog refresh failed: ${modelRefreshError}`}</p>}
                     
                     {installedModels.length === 0 ? (
                         <div className="empty-library-warning">
                             <AlertTriangle size={24} className="text-yellow" />
                             <div className="warning-text-container">
-                                <span className="warning-title">No Local Models Detected</span>
-                                <span className="warning-desc">Ensure Ollama is running (`ollama serve`) and that you have pulled at least one model.</span>
+                                <span className="warning-title">No Models Detected</span>
+                                <span className="warning-desc">Configure an NVIDIA API key or start Ollama to load available models.</span>
                             </div>
                         </div>
                     ) : (
@@ -539,7 +634,7 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                                 <div key={model.name} className="model-library-card">
                                     <div className="model-card-header">
                                         <span className="model-card-name" title={model.name}>{model.name}</span>
-                                        <span className="model-card-badge">{model.parameterSize}</span>
+                                        <span className="model-card-badge">{model.supportsChat === false ? 'Non-chat' : model.parameterSize}</span>
                                     </div>
                                     <div className="model-card-details">
                                         <div className="detail-row">
@@ -548,7 +643,7 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                                         </div>
                                         <div className="detail-row">
                                             <span className="detail-label">Format:</span>
-                                            <span className="detail-value text-blue">{model.format}</span>
+                                            <span className="detail-value text-blue">{model.provider === 'nvidia' ? 'NVIDIA API' : model.format}</span>
                                         </div>
                                         <div className="detail-row">
                                             <span className="detail-label">Quantization:</span>
@@ -580,18 +675,31 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
  
                             <div className="form-group">
                                 <label className="form-label"><Palette size={14} style={{ marginRight: '6px' }} /> Brand Accent Theme</label>
-                                <select 
-                                    className="form-input" 
-                                    value={accentColor} 
-                                    onChange={(e) => setAccentColor(e.target.value)}
-                                >
-                                    <option value="cyan">Cyber Cyan (Default)</option>
-                                    <option value="pink">Electric Pink</option>
-                                    <option value="green">Emerald Green</option>
-                                    <option value="violet">Electric Violet</option>
-                                    <option value="orange">Sunset Orange</option>
-                                </select>
-                                <span className="form-help">Customize highlights, active borders, and neon glows.</span>
+                                <div className="accent-swatch-grid" role="group" aria-label="Brand Accent Theme">
+                                    {[
+                                        { id: 'cyan', label: 'Cyber Cyan', primary: '#00f2fe', secondary: '#a855f7', rgb: '0, 242, 254' },
+                                        { id: 'pink', label: 'Electric Pink', primary: '#ec4899', secondary: '#a855f7', rgb: '236, 72, 153' },
+                                        { id: 'green', label: 'Emerald Green', primary: '#10b981', secondary: '#14b8a6', rgb: '16, 185, 129' },
+                                        { id: 'violet', label: 'Electric Violet', primary: '#a855f7', secondary: '#e879f9', rgb: '168, 85, 247' },
+                                        { id: 'orange', label: 'Sunset Orange', primary: '#f97316', secondary: '#f43f5e', rgb: '249, 115, 22' },
+                                    ].map((swatch) => (
+                                        <button
+                                            key={swatch.id}
+                                            type="button"
+                                            className={`accent-swatch-btn ${accentColor === swatch.id ? 'active' : ''}`}
+                                            style={{ '--swatch-rgb': swatch.rgb }}
+                                            aria-pressed={accentColor === swatch.id}
+                                            onClick={() => setAccentColor(swatch.id)}
+                                        >
+                                            <span
+                                                className="accent-swatch-dot"
+                                                style={{ background: `linear-gradient(135deg, ${swatch.primary}, ${swatch.secondary})` }}
+                                            />
+                                            <span>{swatch.label}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                                <span className="form-help">Live previews highlights, active borders, neon glows, and animated icons.</span>
                             </div>
 
                             <div className="form-group">
@@ -702,6 +810,30 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                             </div>
 
                             <div className="form-group">
+                                <div className="settings-toggle-row">
+                                    <div className="settings-toggle-copy">
+                                        <label className="form-label" htmlFor="default-windows-notification">
+                                            Default Windows Notification
+                                        </label>
+                                        <span className="form-help">
+                                            For notification requests, on uses the standard Windows toast with Aria's star logo; off uses the custom Aria popup.
+                                        </span>
+                                    </div>
+                                    <label className="settings-switch">
+                                        <input
+                                            id="default-windows-notification"
+                                            type="checkbox"
+                                            role="switch"
+                                            aria-label="Default Windows Notification"
+                                            checked={defaultWindowsNotification}
+                                            onChange={(event) => setDefaultWindowsNotification(event.target.checked)}
+                                        />
+                                        <span className="settings-switch-track" />
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div className="form-group">
                                 <label className="form-label">Spoken Task Updates</label>
                                 <select
                                     className="form-input"
@@ -711,7 +843,7 @@ function SettingsPage({ profile, workspaceDir, wsRef, connected, installedModels
                                     <option value="off">Off</option>
                                     <option value="on">On</option>
                                 </select>
-                                <span className="form-help">Speak a short completion or failure announcement using your browser's voice when this page is in the background.</span>
+                                <span className="form-help">Speak a short completion or failure announcement when tasks finish (uses Aria's neural voice with browser speech fallback, whether the app is focused or in the background).</span>
                                 <span className="form-help">To announce other apps, run the packaged Windows companion in windows/AriaNotificationCompanion and grant it notification access.</span>
                             </div>
                         </div>

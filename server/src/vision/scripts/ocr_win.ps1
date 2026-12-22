@@ -39,6 +39,7 @@ if (-not $engine) {
 $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
 $elements = @()
 $lines = @()
+$lineIndex = 0
 
 foreach ($line in $result.Lines) {
     $lines += $line.Text
@@ -50,8 +51,10 @@ foreach ($line in $result.Lines) {
             y = [int][Math]::Round($r.Y)
             width = [int][Math]::Round($r.Width)
             height = [int][Math]::Round($r.Height)
+            lineIndex = $lineIndex
         }
     }
+    $lineIndex++
 }
 
 $stream.Dispose()

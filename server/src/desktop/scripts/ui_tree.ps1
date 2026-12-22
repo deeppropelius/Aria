@@ -14,6 +14,8 @@ using System.Runtime.InteropServices;
 public class AriaFocusWin {
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 }
 "@
 
@@ -25,15 +27,26 @@ function Read-ElementInfo($el, [string]$scope) {
         if ($r.Width -le 2 -or $r.Height -le 2 -or [double]::IsInfinity($r.Width) -or [double]::IsInfinity($r.Left) -or [double]::IsNaN($r.Left)) { return $null }
         $typeName = ($c.ControlType.ProgrammaticName -replace '^ControlType\.', '')
         $name = ($c.Name | Out-String).Trim()
-        if ($name.Length -gt 120) { $name = $name.Substring(0, 120) }
+        if ($name.Length -gt 220) { $name = $name.Substring(0, 220) }
 
         $val = ''
         if ($typeName -in @('Edit', 'ComboBox')) {
             $vp = $null
             if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
                 $val = ($vp.Current.Value | Out-String).Trim()
-                if ($val.Length -gt 120) { $val = $val.Substring(0, 120) }
+                if ($val.Length -gt 220) { $val = $val.Substring(0, 220) }
             }
+        }
+
+        $isSelected = $false
+        $isChecked = $false
+        $sp = $null
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sp)) {
+            $isSelected = [bool]$sp.Current.IsSelected
+        }
+        $tp = $null
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$tp)) {
+            $isChecked = ($tp.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On)
         }
 
         if (-not $name -and -not $val -and $typeName -notin @('Edit', 'ComboBox')) { return $null }
@@ -55,6 +68,8 @@ function Read-ElementInfo($el, [string]$scope) {
             centerX = [int][Math]::Round($x + $w / 2.0)
             centerY = [int][Math]::Round($y + $h / 2.0)
             isEnabled = [bool]$c.IsEnabled
+            isSelected = $isSelected
+            isChecked = $isChecked
         }
     } catch {
         return $null
@@ -70,6 +85,8 @@ if ($hwnd -eq [IntPtr]::Zero) {
 
 $winEl = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
 $winTitle = ($winEl.Current.Name | Out-String).Trim()
+$processId = [uint32]0
+[void][AriaFocusWin]::GetWindowThreadProcessId($hwnd, [ref]$processId)
 $elements = @()
 $pageUrl = ''
 
@@ -93,32 +110,45 @@ try {
 } catch {}
 
 if ($docEl) {
-    # 1a. Grab browser chrome inputs/buttons (e.g. address bar Edit)
-    $chromeTypes = @(
-        [System.Windows.Automation.ControlType]::Edit,
-        [System.Windows.Automation.ControlType]::Button
-    )
-    $chromeCond = New-Object System.Windows.Automation.OrCondition(
-        ($chromeTypes | ForEach-Object { New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $_) })
-    )
-    $chromeFound = $winEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $chromeCond)
-    $chromeCount = 0
+    # 1a. Grab browser address bar (Edit) FIRST so toolbar buttons never crowd out $pageUrl
     $docBounds = $docEl.Current.BoundingRectangle
-    foreach ($el in $chromeFound) {
-        if ($chromeCount -ge 15) { break }
+    $editCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Edit
+    )
+    $editsFound = $winEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond)
+    $chromeCount = 0
+    foreach ($el in $editsFound) {
+        if ($chromeCount -ge 6) { break }
         try {
             $er = $el.Current.BoundingRectangle
-            # Keep only controls above the webpage document (address bar / toolbar)
             if ($er.Top -ge $docBounds.Top) { continue }
             $info = Read-ElementInfo $el 'chrome'
             if ($info) {
-                if ($info.controlType -eq 'Edit' -and $info.value -and -not $pageUrl -and $info.name -match 'address|search|url') {
+                if ($info.value -and (-not $pageUrl) -and ($info.name -match 'address|search|url' -or $info.value -match '^(https?://|localhost|[\w.-]+\.[a-z]{2,})')) {
                     $pageUrl = $info.value
                 }
-                if ($info.controlType -eq 'Edit' -or $info.name -match 'back|forward|reload|refresh|new tab|incognito|address|search') {
-                    $elements += $info
-                    $chromeCount++
-                }
+                $elements += $info
+                $chromeCount++
+            }
+        } catch {}
+    }
+
+    # Grab key browser chrome Buttons above the document
+    $btnCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button
+    )
+    $btnsFound = $winEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+    foreach ($el in $btnsFound) {
+        if ($chromeCount -ge 15) { break }
+        try {
+            $er = $el.Current.BoundingRectangle
+            if ($er.Top -ge $docBounds.Top) { continue }
+            $info = Read-ElementInfo $el 'chrome'
+            if ($info -and $info.name -match 'back|forward|reload|refresh|new tab|incognito|address|search') {
+                $elements += $info
+                $chromeCount++
             }
         } catch {}
     }
@@ -185,6 +215,8 @@ if ($docEl) {
 $json = @{
     ok = $true
     windowTitle = $winTitle
+    windowHandle = $hwnd.ToInt64().ToString()
+    processId = [int]$processId
     hasDocument = [bool]($null -ne $docEl)
     pageUrl = $pageUrl
     elementCount = $elements.Count

@@ -16,7 +16,13 @@ export class OCRService {
         this.nvidiaOcrUrl = process.env.NVIDIA_OCR_URL || 'https://ai.api.nvidia.com/v1/cv/baidu/paddleocr';
     }
 
-    async extractText(captureRecord, { preferCloud = false, allowCloud = true, workspaceDir = process.cwd(), signal = null } = {}) {
+    async extractText(captureRecord, {
+        preferCloud = false,
+        allowCloud = true,
+        allowLocal = true,
+        workspaceDir = process.cwd(),
+        signal = null,
+    } = {}) {
         if (!captureRecord?.filePath || !fs.existsSync(captureRecord.filePath)) {
             throw new Error('Screenshot file missing for OCR.');
         }
@@ -26,7 +32,7 @@ export class OCRService {
             if (cloud) return cloud;
         }
 
-        if (process.platform === 'win32') {
+        if (allowLocal && process.platform === 'win32') {
             const local = await this._runWindowsOcr(captureRecord.filePath, signal);
             if (local && local.ok) return local;
         }

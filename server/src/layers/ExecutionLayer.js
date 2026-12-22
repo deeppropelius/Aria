@@ -4,7 +4,9 @@
 
 import fs   from 'fs';
 import path from 'path';
-import { execSync }  from 'child_process';
+import os from 'os';
+import crypto from 'crypto';
+import { execSync, execFile }  from 'child_process';
 import { fileURLToPath } from 'url';
 
 import Logger            from '../utils/Logger.js';
@@ -17,6 +19,9 @@ import { pluginManager } from '../plugins/PluginManager.js';
 import { contextManager } from './ContextManager.js';
 import { subagentManager } from '../core/SubagentManager.js';
 import { desktopController, desktopActionPlanner, desktopPipeline } from '../desktop/index.js';
+import { formatTabListReport } from '../desktop/TabReport.js';
+import { resolveNotificationMessage } from '../utils/NotificationMessage.js';
+import { triggerManager } from '../core/TriggerManager.js';
 
 // ── Security: workspace path guard ─────────────────────────────────────────
 export function resolveSafePath(workspaceDir, target) {
@@ -217,6 +222,15 @@ export class ExecutionLayer {
         case 'reactive':
             output = await this._handleReactive(ctx);
             break;
+        case 'notification':
+            output = await this._handleWindowsNotification(ctx);
+            break;
+        case 'trigger':
+            output = await this._handleTrigger(ctx);
+            break;
+        case 'desktop_tabs':
+            output = await this._handleDesktopTabs(ctx);
+            break;
         case 'document':
             output = await this._handleDocument(ctx);
             break;
@@ -239,9 +253,218 @@ export class ExecutionLayer {
             output = await this._handleReactive(ctx);
         }
 
+        if (route.mode === 'notification' && typeof route.featureParams?.message === 'string'
+            && route.featureParams.message.trim()) {
+            ctx.recordToolCall('windows_notification', { message: route.featureParams.message }, output);
+        }
+
         ctx.executionResult = { output, files: [...ctx.createdFiles] };
         ctx.finalOutput     = output;
         bus.emit(AGENT_EVENTS.EXECUTION_DONE, { mode: route.mode });
+    }
+
+    async _handleWindowsNotification(ctx) {
+        const requestedMessage = ctx.routeDecision.featureParams?.message;
+        if (typeof requestedMessage !== 'string' || !requestedMessage.trim()) {
+            return 'What should the Windows notification say?';
+        }
+        const resolvedMessage = resolveNotificationMessage(
+            requestedMessage,
+            contextManager.getProfile().user_name
+        );
+        if (resolvedMessage === null) {
+            Logger.warn('[Notification] Cannot replace {my name}: no user name is saved.');
+            return 'I could not replace "{my name}" because no name is saved in Settings.';
+        }
+
+        const message = resolvedMessage
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 240);
+
+        const delaySeconds = Number(
+            ctx.routeDecision.featureParams?.delay_seconds ??
+            ctx.routeDecision.featureParams?.delaySeconds ??
+            0
+        );
+        if (Number.isFinite(delaySeconds) && delaySeconds > 0) {
+            const trigger = triggerManager.scheduleTimeTrigger({
+                delayMs: delaySeconds * 1000,
+                actionType: 'notification',
+                message,
+                label: `Notify in ${delaySeconds}s: ${message}`,
+            });
+            return `Scheduled a Windows notification in ${delaySeconds}s (${trigger.id}): "${message}".`;
+        }
+
+        return await this.dispatchWindowsNotification(message);
+    }
+
+    async _handleTrigger(ctx) {
+        const params = ctx.routeDecision.featureParams || {};
+        const kind = String(params.kind || (params.condition_type ? 'condition' : params.interval_seconds ? 'interval' : 'time')).toLowerCase();
+        const actionType = String(params.action_type || (params.prompt ? 'prompt' : 'notification')).toLowerCase();
+        const message = typeof params.message === 'string' ? params.message.trim() : '';
+        const prompt = typeof params.prompt === 'string' ? params.prompt.trim() : '';
+
+        if (kind === 'condition') {
+            const conditionType = params.condition_type || params.conditionType;
+            const conditionTarget = params.condition_target || params.conditionTarget;
+            if (!conditionType || !conditionTarget) {
+                return 'Please specify what condition to watch for (for example, a window, process, or file path).';
+            }
+            const trigger = triggerManager.scheduleConditionTrigger({
+                condition: { type: conditionType, target: conditionTarget },
+                actionType: actionType === 'notification' && message ? 'notification' : 'prompt',
+                message,
+                prompt: prompt || message || ctx.rawInput,
+            });
+            return `Armed condition trigger (${trigger.id}): when ${conditionType}("${conditionTarget}") becomes true, I will wake up and ${trigger.actionType === 'notification' ? `notify "${trigger.message}"` : `run "${trigger.prompt}"`}.`;
+        }
+
+        const delaySec = Number(params.delay_seconds ?? params.delaySeconds ?? params.interval_seconds ?? params.intervalSeconds ?? 0);
+        const intervalSec = Number(params.interval_seconds ?? params.intervalSeconds ?? 0);
+        if (!Number.isFinite(delaySec) || delaySec <= 0) {
+            return 'Please specify a valid delay or interval in seconds for the trigger.';
+        }
+
+        const repeat = kind === 'interval' || intervalSec > 0;
+        const trigger = triggerManager.scheduleTimeTrigger({
+            delayMs: delaySec * 1000,
+            intervalMs: repeat ? (intervalSec || delaySec) * 1000 : 0,
+            repeat,
+            actionType: actionType === 'notification' && message ? 'notification' : 'prompt',
+            message,
+            prompt: prompt || message || ctx.rawInput,
+        });
+        return repeat
+            ? `Scheduled recurring trigger every ${intervalSec || delaySec}s (${trigger.id}): "${trigger.label}".`
+            : `Scheduled trigger in ${delaySec}s (${trigger.id}): "${trigger.label}".`;
+    }
+
+    async dispatchWindowsNotification(message) {
+        const useDefaultWindowsNotification = contextManager.getProfile()
+            .preferences?.defaultWindowsNotification ?? true;
+        const notificationStyle = useDefaultWindowsNotification ? 'windows' : 'custom';
+
+        const __dirname = path.dirname(fileURLToPath(import.meta.url));
+        const companionExe = path.resolve(
+            __dirname,
+            '..',
+            '..',
+            '..',
+            'windows',
+            'AriaNotificationCompanion',
+            'bin',
+            'x64',
+            'Release',
+            'net8.0-windows10.0.19041.0',
+            'win-x64',
+            'AriaNotificationCompanion.exe'
+        );
+
+        let launchError = 'the companion did not acknowledge delivery before the timeout';
+        if (fs.existsSync(companionExe)) {
+            const ackFile = path.join(os.tmpdir(), `aria-notification-${process.pid}-${crypto.randomUUID()}.ack`);
+            let child = null;
+            let displayConfirmed = false;
+            try {
+                child = execFile(companionExe, [
+                    '--aria-popup',
+                    `--ack-file=${ackFile}`,
+                    `--message=${message}`,
+                    `--notification-style=${notificationStyle}`,
+                ], {
+                    encoding: 'utf8',
+                    windowsHide: false,
+                    env: {
+                        ...process.env,
+                        ARIA_NOTIFICATION_MODE: '1',
+                        ARIA_NOTIFICATION_ACK_FILE: ackFile,
+                        ARIA_NOTIFICATION_MESSAGE: message,
+                        ARIA_NOTIFICATION_STYLE: notificationStyle,
+                    },
+                });
+                displayConfirmed = await new Promise((resolve) => {
+                    let settled = false;
+                    let timer;
+                    let poll;
+                    const finish = (value) => {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timer);
+                        clearInterval(poll);
+                        resolve(value);
+                    };
+                    timer = setTimeout(() => finish(false), 3_000);
+                    poll = setInterval(() => {
+                        if (fs.existsSync(ackFile)) {
+                            launchError = fs.readFileSync(ackFile, 'utf8');
+                            finish(true);
+                        }
+                    }, 50);
+                    child.once('error', error => {
+                        launchError = error.message;
+                        finish(false);
+                    });
+                    child.once('exit', (code, signal) => {
+                        if (!fs.existsSync(ackFile)) {
+                            launchError = `popup process exited before display (code=${code}, signal=${signal || 'none'})`;
+                            finish(false);
+                        }
+                    });
+                });
+                if (displayConfirmed) {
+                    if (launchError === 'toast') {
+                        Logger.success(`[Notification] Windows toast submitted: ${message}`);
+                        return `Sent a Windows notification: "${message}".`;
+                    }
+                    if (launchError === 'popup') {
+                        Logger.success(`[Notification] Aria popup displayed: ${message}`);
+                        return `Displayed an Aria popup: "${message}".`;
+                    }
+                    if (launchError.startsWith('toast-failed:')) {
+                        const toastError = launchError.slice('toast-failed:'.length).trim();
+                        Logger.error(`[Notification] Windows toast failed: ${toastError}`);
+                        return `I couldn't show the Windows notification: ${toastError}`;
+                    }
+                    Logger.error(`[Notification] Unexpected companion acknowledgement: ${launchError}`);
+                    return `Could not confirm the Windows notification: ${launchError}`;
+                }
+                Logger.warn(`[Notification] Companion did not confirm ${notificationStyle} notification: ${launchError}`);
+            } catch (error) {
+                launchError = error.message;
+                Logger.warn(`[Notification] Companion launch failed: ${launchError}`);
+            } finally {
+                if (!displayConfirmed && child && child.exitCode === null) child.kill();
+                try {
+                    fs.rmSync(ackFile, { force: true });
+                } catch (error) {
+                    Logger.warn(`[Notification] Could not clean popup acknowledgment file: ${error.message}`);
+                }
+            }
+        }
+
+        const reason = fs.existsSync(companionExe)
+            ? `The notification companion did not confirm delivery: ${launchError}`
+            : 'The Windows notification companion is not built.';
+        Logger.error(`[Notification] ${reason}`);
+        return `I couldn't show the Windows notification. ${reason}`;
+    }
+
+    async _handleDesktopTabs(ctx) {
+        const tabRes = await desktopController.uiAutomation.getBrowserTabs();
+        if (!tabRes.ok || !tabRes.tabs.length) {
+            const output = tabRes.error
+                ? `Could not inspect open browser tabs: ${tabRes.error}`
+                : 'No open browser tabs were detected across Brave, Chrome, Edge, or Firefox.';
+            ctx.recordToolCall('desktop:list_tabs', {}, output);
+            return output;
+        }
+
+        const output = formatTabListReport(tabRes.tabs);
+        ctx.recordToolCall('desktop:list_tabs', {}, output);
+        return output;
     }
 
     // ── REACTIVE: streaming chat ────────────────────────────────────────────
@@ -249,8 +472,11 @@ export class ExecutionLayer {
         Logger.stage('Reactive', `Using ${MODELS.REACTIVE} (streaming)...`);
         const extra  = ctx.routeDecision.extraPrompt || 'Answer helpfully and concisely.';
         const brevity = ctx.routeDecision.complexity === 'low' ? ' Reply in 1–2 sentences max.' : '';
+        const desktopStatus = desktopController.enabled
+            ? `Desktop Control is ON (approval required: ${desktopController.requireConfirmation}). You can attempt to inspect and operate accessible visible apps and browser pages when the user explicitly asks. Do not claim you categorically cannot open websites or interact with forms. Capability questions alone do not authorize actions; explain that the user can ask you to proceed.`
+            : 'Desktop Control is OFF. You can still answer questions the user shares, but interacting with visible apps or browser pages requires Desktop Control to be enabled. State this requirement accurately instead of claiming you can never interact with websites or forms.';
         const sys    = contextManager.buildContextHeader(
-            `You are Aria, a concise and friendly local AI assistant.${brevity}\nInstruction: ${extra}`,
+            `You are Aria, a concise and friendly local AI assistant.${brevity}\n${desktopStatus}\nInstruction: ${extra}`,
             ctx.visualContext,
             this.resolveRequireConfirm(ctx) ? 'ask' : 'direct'
         );
@@ -275,23 +501,56 @@ export class ExecutionLayer {
     // ── SUBAGENT: parallel processing ───────────────────────────────────────
     async _handleSubagent(ctx) {
         Logger.stage('Subagent', 'Orchestrating parallel tasks...');
-        const tasks = ctx.routeDecision.subTasks.map((t, i) => ({
-            id: `task_${i+1}`,
-            prompt: `Task: ${t}\nWorkspace Snapshot:\n${ctx.workspaceSnapshot}`
+        const rawTasks = (ctx.routeDecision.subTasks || []).map((t) =>
+            typeof t === 'string' ? t : (t?.prompt || t?.task || t?.description || JSON.stringify(t))
+        );
+
+        let liveDesktopNote = '';
+        const needsDesktopInfo = rawTasks.some(t => /\b(window|windows|open|opened|tab|tabs|app|apps|running|screen|browser)\b/i.test(t));
+        if (needsDesktopInfo) {
+            try {
+                const [tabRes, winRes] = await Promise.all([
+                    desktopController.uiAutomation.getBrowserTabs().catch(() => ({ ok: false, tabs: [] })),
+                    new Promise((resolve) => {
+                        execFile(
+                            'powershell.exe',
+                            ['-NoProfile', '-Command', "Get-Process | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object -ExpandProperty MainWindowTitle"],
+                            { timeout: 2500, windowsHide: true },
+                            (err, stdout) => resolve(err ? '' : String(stdout || '').trim())
+                        );
+                    }),
+                ]);
+                const tabsLine = tabRes?.ok && tabRes.tabs?.length
+                    ? `Open browser tabs:\n${formatTabListReport(tabRes.tabs)}`
+                    : 'No open browser tabs detected.';
+                const winsLine = winRes
+                    ? `Open desktop windows:\n${winRes}`
+                    : 'No titled desktop windows detected.';
+                liveDesktopNote = `\n\n=== LIVE DESKTOP STATE ===\n${winsLine}\n\n${tabsLine}`;
+            } catch { /* ignore live desktop lookup failure */ }
+        }
+
+        const sysHeader = contextManager.buildContextHeader(
+            `You are Aria, a helpful local AI assistant. Answer ONLY using the user profile, conversation context, and live desktop state provided below. Do not invent tools or cite unrelated workspace files.${liveDesktopNote}`,
+            ctx.visualContext,
+            this.resolveRequireConfirm(ctx) ? 'ask' : 'direct'
+        );
+
+        const tasks = rawTasks.map((t, i) => ({
+            id: `task_${i + 1}`,
+            prompt: t,
         }));
-        
-        const results = await subagentManager.executeParallel(tasks, MODELS.COMPLEX, ctx.signal);
-        
-        const combined = results.map(r => `--- Result for ${r.id} ---\n${r.error || r.result}`).join('\n\n');
-        
-        // Final aggregation
+
+        const results = await subagentManager.executeParallel(tasks, MODELS.REACTIVE, ctx.signal, sysHeader);
+        const combined = results.map(r => `Task (${r.id}): ${tasks.find(x => x.id === r.id)?.prompt || ''}\nResult: ${r.error || r.result || 'No output'}`).join('\n\n');
+
         Logger.stage('Subagent', 'Aggregating results...');
-        const finalPrompt = `You are the master agent. Summarize the following parallel subagent results into a coherent final response for the user:\n\n${combined}`;
-        
+        const finalPrompt = `Combine these completed answers into one clear, concise, direct response to the user ("${ctx.rawInput}") without mentioning internal subagents:\n\n${combined}`;
+
         process.stdout.write(`\n\x1b[1m\x1b[96m🧠  Aria (Aggregating):\x1b[0m \x1b[93m`);
         const finalOut = await callOllamaStream([{ role: 'user', content: finalPrompt }], MODELS.REACTIVE, null, ctx.signal);
         process.stdout.write('\x1b[0m\n');
-        
+
         return finalOut;
     }
 
@@ -304,31 +563,21 @@ export class ExecutionLayer {
         for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             let command, cwd = ctx.workspaceDir;
 
-            // Direct command from pre-router
-            const directCmd = attempt === 0 && ctx.routeDecision.extraPrompt?.startsWith('DIRECT_CMD:')
-                ? ctx.routeDecision.extraPrompt.slice(11).trim() : null;
+            const context = prevError
+                ? `Previous command failed.\nCmd: ${prevError.command}\nError: ${prevError.output}\nHint: ${prevError.hint}\nFix it for: ${ctx.enrichedPrompt}`
+                : (ctx.routeDecision.extraPrompt || ctx.enrichedPrompt);
 
-            if (directCmd) {
-                command = directCmd;
-                Logger.toolCall('Terminal ⚡', command);
-            } else {
-                const context = prevError
-                    ? `Previous command failed.\nCmd: ${prevError.command}\nError: ${prevError.output}\nHint: ${prevError.hint}\nFix it for: ${ctx.enrichedPrompt}`
-                    : (ctx.routeDecision.extraPrompt && !ctx.routeDecision.extraPrompt.startsWith('DIRECT_CMD:')
-                        ? ctx.routeDecision.extraPrompt : ctx.enrichedPrompt);
+            Logger.stage('Terminal', attempt > 0 ? `Re-planning (attempt ${attempt + 1})...` : 'Planning command...');
+            const planSys = `You are a Windows cmd.exe command planner (commands execute in cmd.exe, NOT PowerShell — use dir, type, echo, node, python, git, npm, etc., not Get-ChildItem or Start-Process).\nOutput ONLY JSON: {"command":"exact cmd","reason":"why","cwd":"./"}\nGoal: ${context}\nWorkspace:\n${ctx.workspaceSnapshot.split('\n').slice(0,10).join('\n')}`;
+            const plan = extractJson(await complexModel([
+                { role: 'system', content: planSys },
+                { role: 'user',   content: ctx.enrichedPrompt }
+            ], true, ctx.signal));
 
-                Logger.stage('Terminal', attempt > 0 ? `Re-planning (attempt ${attempt + 1})...` : 'Planning command...');
-                const planSys = `You are a Windows cmd.exe command planner (commands execute in cmd.exe, NOT PowerShell — use dir, type, echo, node, python, git, npm, etc., not Get-ChildItem or Start-Process).\nOutput ONLY JSON: {"command":"exact cmd","reason":"why","cwd":"./"}\nGoal: ${context}\nWorkspace:\n${ctx.workspaceSnapshot.split('\n').slice(0,10).join('\n')}`;
-                const plan = extractJson(await complexModel([
-                    { role: 'system', content: planSys },
-                    { role: 'user',   content: ctx.enrichedPrompt }
-                ], true, ctx.signal));
-
-                if (!plan?.command) { Logger.warn('Could not plan a command.'); break; }
-                command = plan.command;
-                if (plan.cwd) cwd = path.resolve(ctx.workspaceDir, plan.cwd);
-                Logger.toolCall('Terminal Plan', `${command} — ${plan.reason || ''}`);
-            }
+            if (!plan?.command) { Logger.warn('Could not plan a command.'); break; }
+            command = plan.command;
+            if (plan.cwd) cwd = path.resolve(ctx.workspaceDir, plan.cwd);
+            Logger.toolCall('Terminal Plan', `${command} — ${plan.reason || ''}`);
 
             if (!isCommandAllowed(command)) {
                 Logger.warn(`Command "${command}" not in allowlist. Skipping.`);
@@ -590,26 +839,6 @@ ${contextManager.buildContextHeader('', ctx.visualContext, this.resolveRequireCo
 
     // ── DESKTOP: Visual Action Grounding & GUI Control ──────────────────────
     async _handleDesktop(ctx) {
-        const promptLower = String(ctx.enrichedPrompt || '').toLowerCase();
-        // Read-only tab listing works immediately without modifying the desktop
-        if (/\b(what|which|list|show|see)\b.*\b(open\s+)?tabs?\b/i.test(promptLower) && !/\b(close|switch|open|play|pause)\b/i.test(promptLower.replace(/\bopen\s+tabs?\b/g, ''))) {
-            const tabRes = await desktopController.uiAutomation.getBrowserTabs();
-            if (!tabRes.ok || !tabRes.tabs.length) {
-                return tabRes.error
-                    ? `Could not inspect open browser tabs: ${tabRes.error}`
-                    : 'No open browser tabs were detected across Brave, Chrome, Edge, or Firefox.';
-            }
-            const grouped = {};
-            for (const t of tabRes.tabs) {
-                const key = t.browser.toUpperCase();
-                if (!grouped[key]) grouped[key] = [];
-                const clean = String(t.name || '').replace(/\s*-\s*Memory usage\s*-\s*[\d.]+\s*[KMG]B/i, '').trim();
-                grouped[key].push(`${t.isSelected ? '• **[Active]** ' : '• '}${clean}`);
-            }
-            const lines = Object.entries(grouped).map(([b, list]) => `**${b}** (${list.length})\n${list.join('\n')}`);
-            return `Found **${tabRes.tabs.length}** open browser tab(s):\n\n${lines.join('\n\n')}`;
-        }
-
         if (!desktopController.enabled) {
             return 'Desktop Control is currently OFF. Turn on **Control: ON** in the bottom-left sidebar (or under Workbench → Screen Awareness) to allow ARIA to click, type, or open apps.';
         }
@@ -631,6 +860,7 @@ ${contextManager.buildContextHeader('', ctx.visualContext, this.resolveRequireCo
                 steps: plan.steps,
                 activeWindow: plan.activeWindow,
                 summary: plan.summary,
+                workspaceDir: ctx.workspaceDir,
             });
             const stepLines = plan.steps.map((s, i) => `${i + 1}. \`${s.action}\` ${JSON.stringify(s)}`).join('\n');
             return `Ready to perform desktop action (awaiting your confirmation):\n\n**${pending.summary}**\n${stepLines}\n\nClick **Approve & Run** in the confirmation prompt to execute.`;

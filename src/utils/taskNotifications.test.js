@@ -49,6 +49,7 @@ test('announces task updates with a desktop notification and speech while hidden
     assert.equal(result.speechQueued, true);
     assert.equal(calls.notifications.length, 1);
     assert.equal(calls.notifications[0].options.body, 'Aria finished your task.');
+    assert.equal(calls.notifications[0].options.icon, '/aria-star.png');
     assert.equal(calls.speech[0].text, 'Aria finished your task.');
     assert.equal(calls.speech[0].rate, 1.2);
     assert.equal(calls.speech[0].pitch, 0.9);
@@ -82,4 +83,21 @@ test('respects disabled alerts and missing notification permission', () => {
     assert.equal(result.speechQueued, false);
     assert.equal(calls.notifications.length, 0);
     assert.equal(calls.speech.length, 0);
+});
+
+test('speaks while visible when speakWhenVisible is enabled without showing desktop notification', () => {
+    const { browser, calls } = createBrowser({ hidden: false });
+    const result = announceTaskUpdate({
+        title: 'Aria task complete',
+        body: 'Aria finished your task.',
+        desktopNotifications: true,
+        spokenAlerts: true,
+        speakWhenVisible: true,
+    }, browser);
+
+    assert.equal(result.notificationShown, false);
+    assert.equal(result.speechQueued, true);
+    assert.equal(calls.notifications.length, 0);
+    assert.equal(calls.speech.length, 1);
+    assert.equal(calls.speech[0].text, 'Aria finished your task.');
 });

@@ -40,6 +40,8 @@ Aria is a full-stack, voice-enabled local workflow AI assistant combining a **Re
   - **Traces & History** (`HistoryPage.jsx`): 3D DNA/RNA spline timeline explorer with session assets and trace logs.
   - **Sleep Clock** (`SleepClock.jsx`): Nothing OS-inspired Always-On sleep screen (adapted from `deeprajput77553/clock`) with calendar, live weather, battery ring, quick toggles, customization drawer, and hover-expanding Wake capsule.
 - **Dynamic Windows Desktop & Browser Control**: 4-tier dynamic app discovery (no hardcoded install paths), multi-window browser tab enumeration & switching (including background and private/incognito windows), in-page vs browser-chrome UI Automation tree inspection, `background: true` execution, self-typing protection, and a stage-based `DesktopPipeline` with dynamic `waitFor` polling and a 5-consecutive-error hard stop.
+- **Safer Screen Awareness & Desktop Input**: separate local OCR, cloud OCR, cloud vision, and capture-retention controls; temporary capture expiry/count limits; active-window/process identity checks; unique enabled UIA target grounding; and fresh local OCR verification before OCR-grounded clicks.
+- **Execution Telemetry**: the pipeline view reports live stage/status/timing and execution counters; model RTT is calculated from recorded successful model calls rather than randomized estimates.
 - **Upgraded WebSearch & Ephemeral Video Cache**: parallel DuckDuckGo web/video + Bing Images search, hardened `/proxy` (SSRF guard, MIME & browser-format checks, referer retry), category filter chips, safe image fallbacks, inline temp video extraction/preview (`Range` `206` seeking) with download button, and instant auto-deletion on tab switch/clear/close.
 
 ---
@@ -69,8 +71,8 @@ flowchart TB
         SCORE["ModelScoreManager (0–100 + Cooldowns)"]
         MEDIA["TempMediaService (OS tmp + Range 206)"]
         VOICE["STT (faster-whisper) & TTS (edge-tts)"]
-        VISION["Vision (ScreenCapture + WinOCR + VLM)"]
-        DESK["DesktopPipeline + UIA + desktop_input.py"]
+        VISION["Vision (permissions + capture retention + WinOCR + VLM)"]
+        DESK["DesktopPipeline + HWND/PID-bound UIA/OCR clicks"]
         PLUG["PluginManager (7 Plugins)"]
     end
 
@@ -171,6 +173,7 @@ aria1/
         │   ├── DesktopPipeline.js
         │   ├── DesktopActionPlanner.js
         │   ├── DesktopController.js
+        │   ├── DesktopTargetResolver.js
         │   ├── UIAutomationService.js
         │   ├── index.js
         │   └── scripts/
@@ -183,6 +186,7 @@ aria1/
         │   ├── VisionCache.js
         │   ├── VisionPermissions.js
         │   ├── ScreenCapture.js
+        │   ├── VisionCoordinates.js
         │   ├── OCRService.js
         │   ├── WindowMonitor.js
         │   ├── index.js
@@ -198,6 +202,8 @@ aria1/
         │       └── tts_worker.py
         └── utils/
             └── Logger.js
+    └── test/
+        └── safety.test.js          # Focused node:test coverage for vision, capture, telemetry and grounding
 ```
 
 ---
@@ -230,22 +236,24 @@ Every queued prompt from `server/aria.js` creates an `AgentContext` and executes
 | :--- | :--- | :--- |
 | **1** | `InputParser.js` | Parses built-in commands (`/models`, `/profile`, `/clear`, `/run`, `/install`, `/pull`, `/workspace`, `/status`, `/help`, `exit`) or normalizes the user prompt. |
 | **2** | `ContextManager.js` | Loads `memory.json` & `user_data.json`, builds enriched context with relevant history and a cached workspace snapshot. |
-| **3** | `RouterLayer.js` | Zero-latency regex pre-router (detecting desktop/app/URL/tab/media, document, image, CLI, and coding intents) falling back to LLM JSON classification (`MODELS.ROUTER`) via `executeModelWithFallback`. |
-| **4** | `ExecutionLayer.js` | Dispatches to one of the 7 execution modes, manages workspace file tools, terminal allowlist, plugin calls, desktop pipeline, and self-correction loops. |
+| **3** | `RouterLayer.js` | Uses LLM JSON classification (`MODELS.ROUTER`) for every normal prompt; the model selects the execution mode and structured tool parameters, including desktop actions, tab inspection, and notification content. |
+| **4** | `ExecutionLayer.js` | Dispatches to one of the 9 execution modes, manages workspace file tools, terminal allowlist, plugin calls, desktop pipeline, and self-correction loops. |
 | **5** | `ReflectionLayer.js` | Logs execution trace (`execution_trace.json`), appends chat history (`memory.json`), and performs async profile fact extraction into `user_data.json`. |
 | **6** | `OutputLayer.js` | Prints CLI summary, emits `output:ready` over EventBus to finalize the UI message, and hosts the unified model fallback executor. |
 
 ---
 
-## 7 Execution Modes
+## 9 Execution Modes
 
 1. **`reactive`** (`_handleReactive`) — Streams conversational answers token-by-token (`stream:token`) using `MODELS.REACTIVE`.
 2. **`terminal`** (`_handleTerminal`) — Plan → allowlist check → execute (`cmd.exe`) → verify → retry loop (up to 3 attempts) with self-healing hints on errors.
 3. **`complex`** (`_handleComplex`) — Multi-step autonomous coding loop using `MODELS.COMPLEX`, plan-first guard (`plan.md`), `_refinePlan()`, workspace file tools (`list_dir`, `read_file`, `create_file`, `edit_file`, `replace_lines`, `delete_file`, `grep_search`, `run_terminal`), `_selfCorrect()`, and verification via `MODELS.VERIFY`.
 4. **`document`** (`_handleDocument`) — Plans structured report sections, optionally generates diagrams via `generate_image`, writes `temp_topics.json` + `compile_doc.py`, compiles `.docx` via `python-docx` (with `.md` fallback).
 5. **`feature`** (`_handleFeature`) — Executes registered backend plugins via `PluginManager.execute()`.
-6. **`desktop`** (`_handleDesktop`) — Handles read-only browser tab listing directly, or runs the dynamic stage-based `DesktopPipeline` with UIA inspection, confirmation gate for high-risk actions, and adaptive recovery.
-7. **`subagent`** (`_handleSubagent`) — Fans out multi-part `subTasks` in parallel via `SubagentManager.executeParallel()` and aggregates results into a single response.
+6. **`desktop`** (`_handleDesktop`) — Runs the dynamic stage-based `DesktopPipeline` with UIA inspection, confirmation gate for high-risk actions, and adaptive recovery.
+7. **`desktop_tabs`** (`_handleDesktopTabs`) — Reads and reports open tabs only when selected by the router model.
+8. **`notification`** (`_handleWindowsNotification`) — Displays a Windows notification using the message body selected by the router model.
+9. **`subagent`** (`_handleSubagent`) — Fans out multi-part `subTasks` in parallel via `SubagentManager.executeParallel()` and aggregates results into a single response.
 
 ---
 
@@ -253,10 +261,10 @@ Every queued prompt from `server/aria.js` creates an `AgentContext` and executes
 
 ### Default Models (`server/src/layers/OutputLayer.js`)
 
-| Role | Default Primary | Ordered Fallback Pool (Cloud — NVIDIA NIM) |
+| Role | Default Primary | Seed Fallback Pool (Cloud — NVIDIA NIM) |
 | :--- | :--- | :--- |
-| **`ROUTER`** | `poolside/laguna-xs-2.1` | `poolside/laguna-xs-2.1` → `qwen/qwen4-35b-a3b` → `nvidia/nemotron-3.5-lightning-30b-a3b` → `thinkingmachines/inkling-2-mini` |
-| **`DESKTOP`** | `poolside/laguna-xs-2.1` | `poolside/laguna-xs-2.1` → `qwen/qwen4-35b-a3b` → `nvidia/nemotron-3.5-lightning-30b-a3b` → `thinkingmachines/inkling-2-mini` |
+| **`ROUTER`** | `qwen/qwen4-35b-a3b` | `qwen/qwen4-35b-a3b` → `poolside/laguna-xs-2.1` → `nvidia/nemotron-3.5-lightning-30b-a3b` → `thinkingmachines/inkling-2-mini` |
+| **`DESKTOP`** | `thinkingmachines/inkling-2-mini` | `thinkingmachines/inkling-2-mini` → `poolside/laguna-xs-2.1` → `qwen/qwen4-35b-a3b` → `nvidia/nemotron-3.5-lightning-30b-a3b` |
 | **`REACTIVE`** | `nvidia/nemotron-3.5-lightning-30b-a3b` | `nvidia/nemotron-3.5-lightning-30b-a3b` → `poolside/laguna-xs-2.1` → `qwen/qwen4-35b-a3b` → `thinkingmachines/inkling-2-mini` |
 | **`COMPLEX`** | `qwen/qwen4-35b-a3b` | `qwen/qwen4-35b-a3b` → `poolside/laguna-xs-2.1` → `nvidia/nemotron-3.5-lightning-30b-a3b` → `thinkingmachines/inkling-2-mini` |
 | **`VERIFY`** | `qwen/qwen4-35b-a3b` | `qwen/qwen4-35b-a3b` → `poolside/laguna-xs-2.1` → `nvidia/nemotron-3.5-lightning-30b-a3b` → `thinkingmachines/inkling-2-mini` |
@@ -264,7 +272,7 @@ Every queued prompt from `server/aria.js` creates an `AgentContext` and executes
 | **`VISION`** | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Multi-VLM fallback + 90s safety-screening circuit breaker in `VisionService.js` |
 | **`EMBED`** | `nvidia/nemotron-3.5-embed-1b` | Embeddings helper |
 
-If local Ollama (`http://127.0.0.1:11434`) has models installed, `buildFallbackCandidates()` appends them automatically for cross-provider resilience (`getLocalOllamaModels()` cached for `30s` with a `700ms` probe timeout). Dead/degraded endpoints (`bigcode/starcoder2-15b`, `nvidia/nemotron-3.5-decision-8b`, `google/gemma-3-12b-it`, `google/gemma-3-4b-it`, `perplexity-ai/pplx-decider-v1.3`, `nvidia/cosmos-reason2-8b`, and `nvidia/nemotron-3-ultra-550b-a55b`) were removed from the default pools. `ROUTER` calls run with `temperature: 0`, `max_tokens: 512`, and an `8s` timeout; `RouterLayer` passes `ctx.signal` and skips retrying when all candidates already returned `null`.
+The authenticated NVIDIA `GET /v1/models` catalog is fetched at startup, cached for 10 minutes, and can be manually refreshed from Settings. The catalog displays all IDs returned by the API, while embedding, safety, and other non-chat endpoints are excluded from chat fallback. When the API is unavailable, Settings clearly labels a stale cache or bundled offline catalog. Runtime candidates are ranked by the per-role health score and cooldown, with at most four NVIDIA models attempted per request; locally installed Ollama models remain cross-provider fallbacks. `ROUTER` calls run with `temperature: 0`, `max_tokens: 512`, and a `15s` per-model timeout; `RouterLayer` passes `ctx.signal` and skips retrying when all candidates already returned `null`.
 
 ### Adaptive Scoring Rules (`server/src/layers/ModelScoreManager.js`)
 
@@ -312,16 +320,19 @@ Scores are tracked per **`provider::role::model`**, bounded to **`0–100`**, pe
 
 ### Visual Perception (Screen Awareness)
 - Strictly **opt-in** (resets to `OFF` on restart).
+- The Screen Awareness panel separates local OCR, cloud OCR, cloud vision, capture mode, and **Keep captures in workspace**. Turning Screen Awareness off and back on preserves the selected options for the current worker session instead of silently turning cloud processing back on.
+- By default, capture images go to the OS temp directory and are pruned after 24 hours and by the configured capture-count limit. When workspace retention is selected, captures are stored under `.aria_vision_captures/` and remain subject to the same count limit. The preview endpoint serves only named capture PNGs from known capture directories; cleanup targets only files matching Aria's capture naming pattern.
 - Modules: `WindowMonitor.js` (`1.5s` cache to avoid redundant PowerShell + `Add-Type` compiles), `ScreenCapture.js` (`capture_screen.py` with multi-monitor `monitorIndex`, optional `activeWindowBounds`, and 16×16 grayscale perceptual signature), `OCRService.js` (`ocr_win.ps1` Windows OCR with `AbortSignal` support + `175 KB` NVIDIA OCR fallback cap), `VisionService.js` (90s safety-screening outage circuit breaker + health-scored `VISION_FALLBACK` via `executeModelWithFallback`), `VisionCache.js` (exact SHA-256 + `findSimilar()` perceptual diff so clock ticks don't bust cache), `VisionPermissions.js` (blocks sensitive/password apps), coordinated by `VisualContextManager.js`.
 - **Smart vision gating (`server/aria.js`)**: `classifyVisionModeForPrompt()` skips capture on greetings/short acknowledgments/pure tab & app commands (`none`), runs fast local OCR + window metadata on general prompts (`ocr_only`), and only invokes cloud VLMs when the user explicitly asks about screen/UI/errors/clicks (`full`). `AgentContext` is created *before* vision so `chat:stop` cancels captures and VLM calls immediately, guarded by a single-flight `drainingQueue` + `currentRunId` lock.
 - **UI indicator:** `ScreenAwarenessTab.jsx` shows an amber circuit-breaker banner when NVIDIA's VLM safety screening is temporarily unavailable.
 
 ### Desktop & Browser Automation Pipeline
 - **`DesktopPipeline.js`**: stored dynamic stage queue (`Execute` → `waitFor` → `Verify` → `Adaptive Fallback`) with NO fixed 8-turn cap. Pins **`targetContext`** (`browser`, `tab`, `windowTitle`, `app`) across stages and automatically refocuses + re-grounds coordinates if focus drifts before clicking/typing/hotkeys. Supports `waitFor` conditions (`window_title`, `window_exists`, `tab_exists`, `page_ready`, `element_visible` scoped to `scope === 'page'` with word-boundary matching, `url_change`), resets error count on stage skip, and hard-stops after **5 consecutive errors** (or user abort / high-risk confirmation pause).
-- **`DesktopActionPlanner.js`**: gathers live window/tab/UIA observations, plans using dedicated `role: 'DESKTOP'`, prioritizes strategies (`reuse_tab` → `direct_search_url` → `web_search_fallback` → `keyboard_shortcut` → `ui_element`), preserves private/incognito sessions, forbids global `media_play_pause` / `space` for starting a specific song, **always overrides LLM-guessed `(x, y)` with live UIA/OCR matches**, and **drops ungrounded placeholder clicks** (e.g. `(300, 300)`).
+- **`DesktopActionPlanner.js`**: gathers fresh window/tab/UIA observations, plans using dedicated `role: 'DESKTOP'`, prioritizes strategies (`reuse_tab` → `direct_search_url` → `web_search_fallback` → `keyboard_shortcut` → `ui_element`), preserves private/incognito sessions, forbids global `media_play_pause` / `space` for starting a specific song, and drops ungrounded or ambiguous click targets.
 - **`browser_tabs.ps1`**: enumerates and switches tabs across Brave, Chrome, Edge, Firefox, Opera, and Vivaldi via UIA `SelectionItemPattern`, detects private/incognito windows, and supports `ARIA_TAB_BACKGROUND=1`.
 - **`ui_tree.ps1`**: splits browser chrome (`scope: "chrome"`, including `pageUrl`) from interactive in-page elements (`scope: "page"`, prioritizing inputs/checkboxes/links/buttons).
 - **`desktop_input.py`**: 4-tier dynamic Windows app resolution (`SAFE_APPS` → Start Menu `.lnk` → `winreg` `App Paths` → `Get-StartApps` UWP via `explorer.exe shell:AppsFolder\<AppID>`), validated `http`/`https` `open_url`, `background: true` (`SW_SHOWMINNOACTIVE`), `window_action`, `switch_tab`, `close_tab`, **`lock_screen`** via official Win32 `user32.LockWorkStation()` (also auto-routing `hotkey(["win","l"])`, since Windows blocks synthetic `Win+L` `SendInput`), media keys, and self-typing protection against Aria's own dashboard window.
+- **`DesktopController.js` + `DesktopTargetResolver.js`**: refresh the foreground window/UIA tree immediately before clicks and bind targets to the observed HWND/PID. Clicks require one unique, enabled UIA element or a unique fresh local OCR match; OCR fallback requires Screen Awareness and local OCR permission and never sends the verification image to cloud OCR. The input process checks the foreground HWND/PID immediately before mouse input. Multiple clicks in one observation, ambiguous matches, stale-window clicks, and clicks after context-changing actions are rejected; waits before a click complete before the fresh observation.
 - **`DesktopController.js`**: marks destructive/lock actions (`lock_screen`, `win+l`, `alt+f4`, `close_window`, `close_tab`, `window_action(mode='close')`) as `highRisk` requiring explicit approval when `Ask First` is active (or confirmation prompt in pipeline).
 
 ### Plugins & Tools
@@ -360,7 +371,7 @@ Scores are tracked per **`provider::role::model`**, bounded to **`0–100`**, pe
 | Method | Path | Description |
 | :--- | :--- | :--- |
 | `GET` | `/workspace/<path>` | Serves sandboxed workspace files (auto-downloads `.docx`/`.pdf`/`.md`/`.txt`) |
-| `GET` | `/vision-temp/<file>` | Serves temporary screen-capture images (`Cache-Control: no-store`) |
+| `GET` | `/vision-temp/<file>` | Serves named capture PNGs from known temporary or workspace-retained directories (`Cache-Control: no-store`) |
 | `GET` | `/proxy?url=...&download=0|1` | Hardened image proxy with SSRF & MIME validation |
 | `GET` | `/api/media/capabilities` | `{ ytDlpAvailable, ffmpegAvailable }` |
 | `POST` | `/api/media/extract` | `{ url, sessionId, title }` → extracts video to OS temp cache |
@@ -412,6 +423,9 @@ npm.cmd run server:direct
 
 # Optional: build production bundle
 npm.cmd run build
+
+# Run focused backend safety tests
+npm.cmd test
 ```
 
 **Optional media dependency:** `ffmpeg` enables `.m3u8` HLS extraction and Whisper audio decoding. Install `yt-dlp` if you want in-app temp video extraction/download from YouTube or web video pages:
@@ -426,6 +440,8 @@ pip install yt-dlp
 
 - **Human verification handoff:** Aria does **not** solve, click through, or bypass CAPTCHAs, `"I'm not a robot"` gates, or upstream content safety filters — it pauses and hands control to the user.
 - **Opt-in permissions:** Screen Awareness and Desktop Control both reset to `OFF` whenever the backend restarts/wakes. Destructive window/tab actions pause for confirmation in `Ask First` mode.
+- **Desktop click guardrails:** Click automation fails closed when the active HWND/PID cannot be matched, the target is disabled/ambiguous/stale, or fresh local OCR is not permitted. OCR fallback is Windows-local only; cloud OCR is not used to authorize a click.
+- **Capture retention:** The default temporary capture directory is outside the workspace and old captures are automatically pruned. Workspace retention is optional and stores images under `.aria_vision_captures/`; these are sensitive screen contents, so enable it only when you want those files kept there.
 - **External API note:** NVIDIA's hosted FLUX endpoints (`flux-3-image-klein`, `flux.2-klein-4b`) may temporarily return `CONTENT_FILTERED` during upstream content safety screening outages. Legacy `flux.1-*` endpoints are EOL (`410 Gone`).
 - **Supervisor note:** While sleeping, `aria.js`, Whisper STT, Edge TTS, and Vision are completely exited (`0%` worker load). Only the lightweight `server/supervisor.js` proxy stays listening on `:4200` so the browser can wake the worker back up.
 
@@ -438,4 +454,4 @@ Open [aria_data_flow.drawio](./aria_data_flow.drawio) in [draw.io / diagrams.net
 1. **System & Supervisor Architecture** — UI views, Supervisor/Worker sleep-wake proxy, 6-stage pipeline, EventBus, AI providers, Voice/Vision/Desktop, Plugins, Temp Media Cache, Workspace & JSON storage.
 2. **Router & 7 Execution Modes** — Pre-router regex + LLM fallback router feeding `reactive`, `terminal`, `complex`, `document`, `feature`, `desktop`, and `subagent`.
 3. **Model Scoring, Sleep-Wake & Media Cache** — adaptive health score & cooldown state machine, supervisor sleep/wake process lifecycle, and WebSearch `/proxy` + temp video extraction/cleanup flow.
-4. **Desktop Pipeline & Browser Automation** — observation (`browser_tabs.ps1` + `ui_tree.ps1`), strategy planner, dynamic `DesktopPipeline` with `waitFor` & 5-error stop, high-risk gate, and 4-tier dynamic Windows app resolution.
+4. **Desktop Pipeline & Browser Automation** — observation (`browser_tabs.ps1` + `ui_tree.ps1`), HWND/PID-bound target grounding, unique fresh local OCR fallback, one-click-per-observation guardrails, dynamic `DesktopPipeline` with `waitFor` & 5-error stop, high-risk gate, capture retention, and 4-tier dynamic Windows app resolution.

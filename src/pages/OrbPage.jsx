@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Mic, MicOff, Volume2, VolumeX, Sparkles, AlertCircle, Play, Square, RefreshCw, X, MessageSquare, Database, ChevronDown, User, Copy, Check, Download, Printer, ZoomIn, ZoomOut, FileText, ShieldCheck, Zap } from '../components/animated-icons/lucide';
 import { useWhisperSTT } from '../hooks/useWhisperSTT';
+import { formatTextForSpeech as normalizeSpeechText } from '../utils/speechText';
 
 // --- GLSL Shaders ---
 
@@ -1224,59 +1225,7 @@ function OrbPage({ messages, setMessages, connected, wsRef, profile, orbSentProm
         }, 50);
     };
 
-    const formatTextForSpeech = (rawText) => {
-        if (!rawText || typeof rawText !== 'string') return '';
-        const trimmed = rawText.trim();
-
-        // 1. Handle JSON / Feature [websearch] dumps cleanly so URLs & JSON are never read aloud
-        const featureMatch = trimmed.match(/^Feature\s*\[([^\]]+)\]:\s*([\s\S]+)$/i);
-        const possibleJson = featureMatch ? featureMatch[2].trim() : trimmed;
-        if (possibleJson.startsWith('{') || possibleJson.startsWith('[')) {
-            try {
-                const parsed = JSON.parse(possibleJson);
-                if (parsed?.type === 'websearch') {
-                    const q = parsed.query ? `for ${parsed.query}` : '';
-                    return `Here are the search results ${q}. Check the screen to explore them.`.replace(/\s+/g, ' ').trim();
-                }
-                if (typeof parsed?.summary === 'string' && parsed.summary.trim()) {
-                    return parsed.summary.trim();
-                }
-                if (typeof parsed?.message === 'string' && parsed.message.trim()) {
-                    return parsed.message.trim();
-                }
-                return 'Done. Check the screen for details.';
-            } catch {}
-        }
-
-        // 2. Summarize markdown WebSearch blocks cleanly instead of reading image/video link titles & URLs
-        const searchHeading = trimmed.match(/^##\s*[^\n]*Search Results for\s*"([^"]+)"/i);
-        if (searchHeading) {
-            return `Here are the search results for ${searchHeading[1]}. Check the screen to view the links and media.`;
-        }
-
-        // 3. Summarize desktop confirmation prompts concisely without reading raw step JSON
-        if (trimmed.startsWith('Ready to perform desktop action')) {
-            const summaryMatch = trimmed.match(/\*\*([^*]+)\*\*/);
-            const actionSummary = summaryMatch ? summaryMatch[1].replace(/\.$/, '') : 'the requested desktop action';
-            return `Ready to execute: ${actionSummary}. Click Approve and Run to continue.`;
-        }
-
-        return trimmed
-            .replace(/```[\s\S]*?```/g, '')
-            .replace(/`[^`]+`/g, '')
-            .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
-            .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
-            .replace(/https?:\/\/[^\s)"'\]]+/gi, '')
-            .replace(/\bwww\.[^\s)"'\]]+/gi, '')
-            .replace(/\{[^{}]*"action"\s*:[^{}]*\}/g, '')
-            .replace(/\*\*([^*]+)\*\*/g, '$1')
-            .replace(/images\/[a-zA-Z0-9_\-]+\.png/g, 'image generated')
-            .replace(/[a-zA-Z0-9_\-]+\.docx/g, 'document generated')
-            .replace(/[a-zA-Z0-9_\-]+\.md/g, 'markdown document generated')
-            .replace(/[-*#_{}[\]]/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-    };
+    const formatTextForSpeech = (rawText) => normalizeSpeechText(rawText);
 
     // Text to Speech (Neural edge-tts first -> browser fallback)
     const speakText = (text) => {

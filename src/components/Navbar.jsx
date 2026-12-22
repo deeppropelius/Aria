@@ -43,7 +43,7 @@ function Navbar({
         <aside className={`navbar-sidebar${collapsed ? ' collapsed' : ''}`}>
             <div className="navbar-brand brand-image-mode">
                 {collapsed ? (
-                    <img src="/star.svg?v=2" alt="Aria" className="navbar-logo-compact" />
+                    <img src="/star.svg?v=4" alt="Aria" className="navbar-logo-compact" />
                 ) : (
                     <img src="/aria_logo.svg" alt="Aria Logo" className="navbar-logo-image" />
                 )}

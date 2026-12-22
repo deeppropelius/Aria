@@ -7,6 +7,12 @@ import Logger from '../utils/Logger.js';
 import { executeModelWithFallback, extractJson, MODELS } from '../layers/OutputLayer.js';
 import { visualContextManager } from '../vision/index.js';
 import { desktopController } from './DesktopController.js';
+import {
+    findUniqueOcrTarget,
+    findUniqueUiElement,
+    isGenericPlayTarget,
+    windowIdentityMatches,
+} from './DesktopTargetResolver.js';
 
 const ACTION_SCHEMA = `{
   "open_app":      { "action": "open_app", "app": "any installed app name", "background": false },
@@ -22,22 +28,24 @@ const ACTION_SCHEMA = `{
   "hotkey":        { "action": "hotkey", "keys": ["ctrl", "s"] },
   "lock_screen":   { "action": "lock_screen" },
   "scroll":        { "action": "scroll", "direction": "down|up", "amount": 3 },
+  "extract_page_text": { "action": "extract_page_text" },
   "wait":          { "action": "wait", "ms": 500 }
 }`;
 
 const WAIT_SCHEMA = `{
-  "type": "window_title" | "window_exists" | "tab_exists" | "page_ready" | "element_visible" | "url_change" | "none",
+  "type": "window_title" | "window_exists" | "tab_exists" | "page_ready" | "element_visible" | "media_playing" | "url_change" | "none",
   "match": "case-insensitive substring or regex (e.g. 'brave', 'youtube', 'search', 'watch')",
   "timeoutMs": 10000
 }`;
 
 const SHARED_RULES = `ASSISTANT THINKING (ALWAYS CHOOSE THE SMARTEST, SHORTEST, MOST RELIABLE PATH — NOT A PUPPET!):
 Strategy priority order (generalizes to ANY website or app):
-1. REUSE_TAB: ALWAYS inspect OPEN_BROWSER_TABS first! If a matching tab/window already exists (including "private":true for incognito/private requests!), switch to it via "switch_tab" instead of opening a brand-new window or re-typing its URL.
+1. REUSE_TAB: ALWAYS inspect OPEN_BROWSER_TABS first! ONLY call "switch_tab" if a matching tab title (or matching entry) ACTUALLY appears in OPEN_BROWSER_TABS! If OPEN_BROWSER_TABS does not list a tab matching the requested page/URL, do NOT guess switch_tab with a long URL string — focus/open the browser and navigate directly via "open_url" or ctrl+l + type_text(url, pressEnter:true).
 2. DIRECT_SEARCH_URL: When searching, finding trending/latest content, or jumping to a section on ANY website (e.g. YouTube, Spotify, Google, GitHub, Reddit, Amazon, Wikipedia, StackOverflow, X, LinkedIn, Netflix, DuckDuckGo, etc.), DO NOT waste steps loading the homepage and hunting for fragile in-page search box (x,y) coordinates! Navigate directly to the site's native search/query URL via ctrl+l + type_text("https://...", pressEnter:true) (or "open_url" in non-incognito mode), URL-encoding spaces as '+' or '%20'.
 3. WEB_SEARCH_FALLBACK: If a site's direct search URL format is unknown or fails to return results, search via Google/DuckDuckGo (e.g. "https://www.google.com/search?q=<site>+<query>" or "site:<domain>+<query>") and click the best matching result link.
 4. KEYBOARD_SHORTCUT: When interacting inside an open app/tab, prefer reliable shortcuts over fragile pixel clicks ('/' to focus search on YouTube/GitHub/Reddit/Google/Gmail, ctrl+k or ctrl+f on Slack/Discord/VS Code/Spotify/Notion/docs, Enter to submit, ["media_play_pause"]/["media_next"]/["media_prev"] for playback).
 5. UI_ELEMENT: Use exact (x,y) clicks from UI_ELEMENTS (scope="page") only when clicking a result link, play button, or form control that has no faster URL/shortcut route.
+6. READ_FULL_PAGE: When a task needs reading, summarizing, comparing content, or answering multiple items across a long page/document/form, include { "action": "extract_page_text" } so you read the full page text top-to-bottom in one step instead of guessing from cropped screen slices!
 
 EXECUTION RULES:
 1. NEVER emit "type_text" while ACTIVE_WINDOW is "Aria — Workflow Dashboard" unless the stage first opens/focuses another app/window.
@@ -50,17 +58,27 @@ EXECUTION RULES:
 6. To lock Windows/laptop ALWAYS use { "action": "lock_screen" } (NEVER hotkey(["win","l"]), which Windows blocks via SendInput).
 7. NEVER use global ["media_play_pause"] or ["space"] to start a specific song/track — that pauses whatever other video/music is playing! Always focus/switch to the target app/tab and click its grounded Play button or track row.
 8. NEVER invent placeholder coordinates like (300, 300) or (500, 500)! Use ONLY exact (x,y) coordinates present in UI_ELEMENTS / OCR_WORDS, or set "dynamic": true until the target page loads.
-9. Never invent harmful commands or click CAPTCHA / "I'm not a robot" verification checkboxes — stop and report instead.`;
+9. Never invent harmful commands or click CAPTCHA / "I'm not a robot" verification checkboxes — stop and report instead.
+10. For a requested Spotify track, never use the track name as a browser-tab switch target. Open or reuse Spotify, search for the exact track, and click its grounded Play control. A tab switch alone is not playback.
+11. Never click a bare "Play" label for a requested track; it is ambiguous. Use a unique track-specific control or the exact matching track row, and stop if neither can be grounded uniquely.
+12. After clicking a Spotify track, use waitFor type "media_playing" with the requested track title; do not wait for a generic "Play button" label.
+13. For an explicitly requested practice quiz or web form:
+   - Inspect all visible questions and controls on the current screen, choose the best answers using readable question text and grounded form controls, and ask for clarification only when content is unreadable.
+   - Batch ALL clearly visible unanswered form/MCQ selections on the current screen together (plus 1 scroll down at the end if more questions remain below) in a single stage instead of clicking only 1 question per iteration!
+   - NEVER use waitFor type "element_visible" with "selected" or "checked" after clicking a radio button or checkbox (Google Forms/web radios update selection state immediately without adding literal "selected" text); use waitFor: { "type": "none" } or a short wait(250).
+   - Never claim you cannot interact with a website when desktop tools are available, and do not submit unless the user explicitly asks to submit.`;
 
-async function callPlannerJson(messages, signal = null, timeoutMs = 15_000) {
+async function callPlannerJson(messages, signal = null, timeoutMs = 30_000) {
     // Uses dedicated DESKTOP role so heavy GUI planning prompts don't skew fast ROUTER scores
     const res = await executeModelWithFallback(messages, {
-        model: MODELS.ROUTER,
+        model: MODELS.DESKTOP,
         role: 'DESKTOP',
+        preferModel: true,
         fallbackModels: [
+            'poolside/laguna-xs-2.1',
+            'thinkingmachines/inkling-2-mini',
             'qwen/qwen4-35b-a3b',
             'nvidia/nemotron-3.5-lightning-30b-a3b',
-            'thinkingmachines/inkling-2-mini',
         ],
         jsonFormat: true,
         validateJson: true,
@@ -69,19 +87,40 @@ async function callPlannerJson(messages, signal = null, timeoutMs = 15_000) {
         timeoutMs,
     });
     if (!res.text) {
-        Logger.warn(`[DesktopPlanner] No valid JSON returned from any model (attempts=${res.attempts.length})`);
-        return null;
+        const failures = res.attempts.map(attempt => {
+            const error = String(attempt.error || '');
+            const status = error.match(/\bHTTP\s+(\d{3})\b/i)?.[1];
+            const reason = /timeout/i.test(error)
+                ? 'timed out'
+                : /invalid json/i.test(error)
+                    ? 'returned invalid JSON'
+                    : status
+                        ? `returned HTTP ${status}`
+                        : 'returned no response';
+            return `${attempt.model} (${attempt.provider}): ${reason}`;
+        }).join('; ');
+        const failureSummary = failures || (signal?.aborted
+            ? 'The request was cancelled.'
+            : 'No model attempts were available.');
+        Logger.warn(
+            `[DesktopPlanner] No valid JSON returned from any model (attempts=${res.attempts.length})` +
+            `: ${failureSummary}`
+        );
+        throw new Error(`No valid desktop plan was produced. ${failureSummary}`);
     }
     if (res.fallbackUsed) {
         Logger.info(`[DesktopPlanner] Planned using fallback model: ${res.model} (${res.provider})`);
     }
-    return extractJson(res.text);
+    const parsed = extractJson(res.text);
+    if (!parsed || typeof parsed !== 'object') {
+        throw new Error(`Desktop planner received invalid JSON from ${res.model || 'the model provider'}.`);
+    }
+    return parsed;
 }
 
 export class DesktopActionPlanner {
     async gatherObservation(workspaceDir, existingVisualContext = null, includeOcrFallback = true) {
-        const activeWindow = existingVisualContext?.activeWindow
-            || await visualContextManager.detectActiveWindow();
+        const activeWindow = await visualContextManager.detectActiveWindow({ forceRefresh: true });
 
         const [uia, browserTabs] = await Promise.all([
             desktopController.uiAutomation.getActiveWindowElements(),
@@ -124,18 +163,26 @@ export class DesktopActionPlanner {
         });
 
         let ocr = existingVisualContext?.ocr || null;
-        const needsOcr = includeOcrFallback && !ocr && visualContextManager.permissions.enabled && uiaList.length < 8;
+        const permissions = visualContextManager.permissions;
+        const needsOcr = includeOcrFallback && !ocr && permissions.enabled && !permissions.paused && permissions.allowLocalOcr;
         if (needsOcr) {
             try {
                 const res = await visualContextManager.runOcrOnly(workspaceDir, { explicit: true });
                 ocr = res.ocr;
-            } catch {}
+            } catch (err) {
+                Logger.warn(`[DesktopPlanner] Could not refresh screen OCR: ${err.message}`);
+            }
         }
 
         const ocrElements = (ocr?.elements || []).slice(0, 50).map(el => ({
             text: String(el.text || '').slice(0, 60),
             x: Math.round(el.x + (el.width || 0) / 2),
             y: Math.round(el.y + (el.height || 0) / 2),
+            left: el.x,
+            top: el.y,
+            width: el.width,
+            height: el.height,
+            lineIndex: el.lineIndex,
         }));
 
         return {
@@ -149,7 +196,11 @@ export class DesktopActionPlanner {
         };
     }
 
-    groundSteps(steps, uiaElements = [], ocrElements = []) {
+    groundSteps(steps, uiaElements = [], ocrElements = [], activeWindow = null, uia = null) {
+        const sameObservedWindow = windowIdentityMatches(
+            { handle: activeWindow?.handle, pid: activeWindow?.pid },
+            { handle: uia?.windowHandle, pid: uia?.processId }
+        );
         const isNearKnownElement = (x, y, tol = 18) => {
             const nx = Number(x);
             const ny = Number(y);
@@ -159,37 +210,59 @@ export class DesktopActionPlanner {
                 Math.abs((e.centerY ?? e.y ?? -9999) - ny) <= tol
             );
             if (hitUia) return true;
-            return (ocrElements || []).some(w =>
-                Math.abs((w.x ?? -9999) - nx) <= tol &&
-                Math.abs((w.y ?? -9999) - ny) <= tol
-            );
+            return false;
         };
 
         return (Array.isArray(steps) ? steps : []).map(step => {
             if (['click_element', 'click', 'double_click', 'right_click'].includes(step.action)) {
+                if (!sameObservedWindow) return null;
                 const target = String(step.target || '').trim();
-                const uiaHit = target ? desktopController.uiAutomation.findElement(uiaElements, target) : null;
-                if (uiaHit) {
+                const targetObject = typeof step.target === 'object' && step.target
+                    ? step.target
+                    : null;
+                const targetName = targetObject?.name || target;
+                const resolvedHit = targetName
+                    ? findUniqueUiElement(uiaElements, targetObject || { name: targetName })
+                    : null;
+                if (resolvedHit) {
                     // Always prefer live UIA coordinates over LLM-guessed (x,y)
                     return {
                         ...step,
-                        x: uiaHit.centerX,
-                        y: uiaHit.centerY,
+                        target: {
+                            automationId: resolvedHit.automationId || targetObject?.automationId || null,
+                            name: resolvedHit.name || targetName || null,
+                            controlType: resolvedHit.controlType || targetObject?.controlType || null,
+                            scope: resolvedHit.scope || targetObject?.scope || null,
+                        },
+                        x: resolvedHit.centerX,
+                        y: resolvedHit.centerY,
                         groundedBy: 'ui-automation',
-                        groundedName: uiaHit.name,
+                        groundedName: resolvedHit.name,
+                        groundedWindow: { handle: uia?.windowHandle || null, pid: uia?.processId ?? null },
+                        groundedAt: Date.now(),
                     };
                 }
-                if (target) {
-                    const ocrHit = (ocrElements || []).find(w =>
-                        String(w.text || '').toLowerCase().includes(target.toLowerCase())
-                    );
-                    if (ocrHit) {
-                        return { ...step, x: ocrHit.x, y: ocrHit.y, groundedBy: 'ocr' };
-                    }
+                // OCR coordinates are only hints; execution will freshly verify their text and position.
+                const ocrHit = targetName && findUniqueOcrTarget(ocrElements, targetName);
+                if (ocrHit) {
+                    return {
+                        ...step,
+                        target: targetObject || { name: targetName },
+                        x: ocrHit.x,
+                        y: ocrHit.y,
+                        groundedBy: 'ocr',
+                        groundedWindow: { handle: uia?.windowHandle || null, pid: uia?.processId ?? null },
+                        groundedAt: Date.now(),
+                    };
                 }
-                // Reject hallucinated/placeholder coordinates (e.g. 300,300) not near any real element!
+                // Reject hallucinated/placeholder coordinates (e.g. 300,300) not near a real UIA element.
                 if (step.x !== undefined && step.y !== undefined && isNearKnownElement(step.x, step.y)) {
-                    return { ...step, groundedBy: 'verified-coord' };
+                    return {
+                        ...step,
+                        groundedBy: 'verified-coord',
+                        groundedWindow: { handle: uia?.windowHandle || null, pid: uia?.processId ?? null },
+                        groundedAt: Date.now(),
+                    };
                 }
                 Logger.warn(`[DesktopPlanner] Dropped ungrounded click "${target || 'unnamed'}" @ (${step.x}, ${step.y}) — no matching element on screen.`);
                 return null;
@@ -231,7 +304,7 @@ OCR_WORDS: ${JSON.stringify(obs.ocrElements)}`;
             { role: 'user', content: prompt },
         ], signal);
 
-        const steps = this.groundSteps(parsed?.steps, obs.uia.elements || [], obs.ocrElements);
+        const steps = this.groundSteps(parsed?.steps, obs.uia.elements || [], obs.ocrElements, obs.activeWindow, obs.uia);
         return {
             summary: parsed?.summary || `Desktop plan for: "${prompt}"`,
             steps,
@@ -246,7 +319,10 @@ OCR_WORDS: ${JSON.stringify(obs.ocrElements)}`;
      * Builds a stored, stage-based pipeline plan with explicit waitFor loading conditions
      * and dynamic flags for in-page steps whose coordinates aren't visible yet.
      */
-    async createWorkflowPlan(prompt, obs, signal = null) {
+    async createWorkflowPlan(prompt, obs, signal = null, history = []) {
+        const recentChat = Array.isArray(history) && history.length > 0
+            ? `\nRECENT_CONVERSATION (use this when the user says "try again", "do it", or refers to a prior task/URL):\n${history.slice(-4).map(m => `${m.role}: ${String(m.content || '').slice(0, 220)}`).join('\n')}\n`
+            : '';
         const sys = `You are ARIA's Desktop Workflow Pipeline Architect on Windows (1920x1080).
 Break the user's goal into an ordered pipeline of STAGES to be stored and executed sequentially.
 Each stage runs its actions, waits dynamically until its "waitFor" condition is met (window open, page loaded, element visible, etc.), and retries/replans on error.
@@ -284,12 +360,12 @@ ${SHARED_RULES}
 
 ACTIVE_WINDOW: ${JSON.stringify({ app: obs.activeWindow?.application, title: obs.activeWindow?.title, pageUrl: obs.pageUrl })}
 OPEN_BROWSER_TABS: ${JSON.stringify(obs.cleanTabs)}
-UI_ELEMENTS: ${JSON.stringify(obs.uiaList)}`;
+UI_ELEMENTS: ${JSON.stringify(obs.uiaList)}${recentChat}`;
 
         const parsed = await callPlannerJson([
             { role: 'system', content: sys },
             { role: 'user', content: prompt },
-        ], signal, 25_000);
+        ], signal, 35_000);
 
         if (!parsed || !Array.isArray(parsed.stages) || parsed.stages.length === 0) {
             return null;
@@ -321,13 +397,16 @@ UI_ELEMENTS: ${JSON.stringify(obs.uiaList)}`;
     /**
      * Grounds a dynamic stage (or recovers a failed stage) against the LIVE screen observation.
      */
-    async groundStage(goal, stage, obs, history = [], lastError = null, signal = null, targetContext = null) {
+    async groundStage(goal, stage, obs, history = [], lastError = null, signal = null, targetContext = null, extractedPageText = '') {
         const compactHistory = history.slice(-5).map(h => ({
             stage: h.stageName,
             actions: h.actions,
             ok: h.ok,
             error: h.error || undefined,
         }));
+        const pageTextSection = extractedPageText
+            ? `\nEXTRACTED_FULL_PAGE_TEXT:\n${String(extractedPageText).slice(0, 8000)}\n`
+            : '';
 
         const sys = `You are ARIA's Desktop Stage Executor on Windows (1920x1080).
 Ground the CURRENT STAGE against the LIVE screen state below.
@@ -342,6 +421,7 @@ Output ONLY valid JSON:
 - If the stage's objective is ALREADY satisfied on screen, return {"skip":true,"reason":"...","actions":[]}.
 - If blocked by a login/CAPTCHA/"I'm not a robot"/unrecoverable error, return {"cannotProceed":true,"reason":"...","actions":[]}.
 - If the target item isn't visible yet (e.g. below the fold), emit {"action":"scroll","direction":"down","amount":5}.
+- For the final goal-verification stage, only return "skip":true when visible screen/tab evidence confirms the user's overall goal; an attempted action alone is not proof of success.
 - Never type into "Aria — Workflow Dashboard". Focus/open the target window first!
 
 ACTION_SCHEMA:
@@ -358,12 +438,12 @@ ACTIVE_WINDOW: ${JSON.stringify({ app: obs.activeWindow?.application, title: obs
 OPEN_BROWSER_TABS: ${JSON.stringify(obs.cleanTabs)}
 UI_ELEMENTS: ${JSON.stringify(obs.uiaList)}
 OCR_WORDS: ${JSON.stringify(obs.ocrElements)}
-RECENT_HISTORY: ${JSON.stringify(compactHistory)}`;
+RECENT_HISTORY: ${JSON.stringify(compactHistory)}${pageTextSection}`;
 
         const parsed = await callPlannerJson([
             { role: 'system', content: sys },
             { role: 'user', content: `Ground stage "${stage.name}": ${stage.hint}` },
-        ], signal, 20_000);
+        ], signal, 30_000);
 
         if (!parsed || typeof parsed !== 'object') {
             return { actions: [], error: 'Planner returned invalid JSON while grounding stage.' };
@@ -371,13 +451,55 @@ RECENT_HISTORY: ${JSON.stringify(compactHistory)}`;
         if (parsed.skip) return { skip: true, reason: parsed.reason || 'Already satisfied', actions: [] };
         if (parsed.cannotProceed) return { cannotProceed: true, reason: parsed.reason || 'Blocked on screen', actions: [] };
 
-        const actions = this.groundSteps(parsed.actions, obs.uia.elements || [], obs.ocrElements);
+        const requestedTrack = String(goal || '').match(/\b(?:play|listen to)\s+["“']([^"”']+)["”']/i)?.[1]?.trim();
+        if (requestedTrack && Array.isArray(parsed.actions) && parsed.actions.some(isGenericPlayTarget)) {
+            return {
+                actions: [],
+                error: `Ambiguous generic Play target for "${requestedTrack}". Use its unique track result row or a track-specific Play control.`,
+            };
+        }
+
+        const actions = this.groundSteps(parsed.actions, obs.uia.elements || [], obs.ocrElements, obs.activeWindow, obs.uia);
         return {
             actions,
             waitFor: parsed.waitFor || stage.waitFor,
             reason: parsed.reason || '',
             error: actions.length === 0 ? 'No executable actions could be grounded from the current screen.' : null,
         };
+    }
+
+    async solveFormQuestionsFromText(goal, pageText, signal = null) {
+        const cleanText = String(pageText || '').trim();
+        if (!cleanText) return [];
+
+        const sys = `You are a fast, accurate quiz and form solver.
+You are given the FULL copied text of a web page or form (captured via Ctrl+A -> Ctrl+C).
+Read ALL questions and ALL their options carefully from top to bottom, solve every question, and return ONLY valid JSON:
+{
+  "answers": [
+    { "question": "concise question summary", "answer": "EXACT option text as written on the page" }
+  ]
+}
+
+RULES:
+1. "answer" MUST match the exact option label text present in FULL_PAGE_TEXT (do not paraphrase or include A/B/C prefixes unless written on the page).
+2. Solve EVERY unanswered question in order from top to bottom.
+3. Keep question summaries concise.`;
+
+        const parsed = await callPlannerJson([
+            { role: 'system', content: sys },
+            { role: 'user', content: `Goal: ${goal}\n\nFULL_PAGE_TEXT:\n${cleanText.slice(0, 14_000)}` },
+        ], signal, 30_000);
+
+        const raw = Array.isArray(parsed?.answers) ? parsed.answers : [];
+        const answers = raw
+            .filter(item => item && typeof item.answer === 'string' && item.answer.trim())
+            .map(item => ({
+                question: String(item.question || '').trim(),
+                answer: String(item.answer).trim(),
+            }));
+        Logger.info(`[DesktopPlanner] Solved ${answers.length} form question(s) from full-page text.`);
+        return answers;
     }
 }
 

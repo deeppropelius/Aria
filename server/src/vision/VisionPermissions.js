@@ -37,8 +37,11 @@ export class VisionPermissions {
     constructor(opts = {}) {
         this.enabled = false; // Strictly opt-in: OFF by default
         this.paused = false;
+        this.allowLocalOcr = opts.allowLocalOcr !== false;
         this.allowCloudVision = true;
         this.allowCloudOcr = true;
+        this.captureMode = opts.captureMode || 'active_window';
+        this.persistCaptures = opts.persistCaptures === true;
         this.maxTempCaptures = opts.maxTempCaptures ?? 10;
         this.blockedApps = new Set([...DEFAULT_BLOCKED_APPS, ...(opts.blockedApps || []).map(s => s.toLowerCase())]);
         this.blockedTitles = new Set([...DEFAULT_BLOCKED_TITLES, ...(opts.blockedTitles || []).map(s => s.toLowerCase())]);
@@ -48,8 +51,11 @@ export class VisionPermissions {
     enable(options = {}) {
         this.enabled = true;
         this.paused = false;
+        if (typeof options.allowLocalOcr === 'boolean') this.allowLocalOcr = options.allowLocalOcr;
         if (typeof options.allowCloudVision === 'boolean') this.allowCloudVision = options.allowCloudVision;
         if (typeof options.allowCloudOcr === 'boolean') this.allowCloudOcr = options.allowCloudOcr;
+        if (['active_window', 'full_screen', 'monitor'].includes(options.captureMode)) this.captureMode = options.captureMode;
+        if (typeof options.persistCaptures === 'boolean') this.persistCaptures = options.persistCaptures;
         this.lastConsentChange = new Date().toISOString();
         return this.getStatus();
     }
@@ -68,6 +74,16 @@ export class VisionPermissions {
 
     resume() {
         if (this.enabled) this.paused = false;
+        return this.getStatus();
+    }
+
+    setPermissions(options = {}) {
+        if (typeof options.allowLocalOcr === 'boolean') this.allowLocalOcr = options.allowLocalOcr;
+        if (typeof options.allowCloudVision === 'boolean') this.allowCloudVision = options.allowCloudVision;
+        if (typeof options.allowCloudOcr === 'boolean') this.allowCloudOcr = options.allowCloudOcr;
+        if (['active_window', 'full_screen', 'monitor'].includes(options.captureMode)) this.captureMode = options.captureMode;
+        if (typeof options.persistCaptures === 'boolean') this.persistCaptures = options.persistCaptures;
+        this.lastConsentChange = new Date().toISOString();
         return this.getStatus();
     }
 
@@ -103,8 +119,11 @@ export class VisionPermissions {
         return {
             enabled: this.enabled,
             paused: this.paused,
+            allowLocalOcr: this.allowLocalOcr,
             allowCloudVision: this.allowCloudVision,
             allowCloudOcr: this.allowCloudOcr,
+            captureMode: this.captureMode,
+            persistCaptures: this.persistCaptures,
             maxTempCaptures: this.maxTempCaptures,
             lastConsentChange: this.lastConsentChange,
         };

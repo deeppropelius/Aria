@@ -44,7 +44,7 @@ if ($hwnd -eq [IntPtr]::Zero) {
 
 $sb = New-Object System.Text.StringBuilder 512
 [void][AriaWin32]::GetWindowText($hwnd, $sb, $sb.Capacity)
-$title = $sb.ToString()
+$title = ($sb.ToString() -replace '[\\x00-\\x1F\\x7F]+', ' ').Trim()
 
 $procId = 0
 [void][AriaWin32]::GetWindowThreadProcessId($hwnd, [ref]$procId)
@@ -57,7 +57,7 @@ try {
 $rect = New-Object AriaWin32+RECT
 [void][AriaWin32]::GetWindowRect($hwnd, [ref]$rect)
 
-@{
+$winJson = @{
     ok = $true
     application = $procName
     title = $title
@@ -71,6 +71,7 @@ $rect = New-Object AriaWin32+RECT
     }
     timestamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 } | ConvertTo-Json -Compress
+Write-Output ("ARIA_WIN_B64:" + [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($winJson)))
 `;
 
 export class WindowMonitor {
@@ -105,7 +106,9 @@ export class WindowMonitor {
             );
             const raw = stdout.trim();
             if (!raw) throw new Error('Empty response from Win32 monitor');
-            const parsed = JSON.parse(raw);
+            const parsed = raw.startsWith('ARIA_WIN_B64:')
+                ? JSON.parse(Buffer.from(raw.slice('ARIA_WIN_B64:'.length), 'base64').toString('utf8'))
+                : JSON.parse(raw);
             if (!parsed.ok) {
                 return {
                     application: 'unknown',

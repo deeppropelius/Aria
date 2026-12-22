@@ -62,15 +62,16 @@ export function AnimatedIcon({
         };
     }, [theme]);
 
+    const isClassTriggered = typeof className === 'string' && /\b(spin|active|is-active)\b/.test(className);
     const classNames = [
         'kinetic-icon',
-        animate || active || hovered || focused ? 'h' : '',
+        animate || active || hovered || focused || isClassTriggered ? 'h' : '',
         active ? 'on' : '',
         className,
     ].filter(Boolean).join(' ');
 
-    const themePrimary = primaryColor ?? (resolvedTheme === 'dark' ? '#A090FF' : '#6C4DFF');
-    const themeAccent = accentColor ?? (resolvedTheme === 'dark' ? '#FF7AB6' : '#E6317F');
+    const themePrimary = primaryColor ?? 'currentColor';
+    const themeAccent = accentColor ?? 'var(--icon-accent, var(--cyan, #00f2fe))';
     const themeMotionAccent = motionAccentColor ?? themeAccent;
     const iconStyle = {
         '--k': themePrimary,

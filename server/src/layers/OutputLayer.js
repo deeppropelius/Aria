@@ -4,15 +4,24 @@ import { fileURLToPath } from 'url';
 import Logger from '../utils/Logger.js';
 import { bus, AGENT_EVENTS } from '../core/EventBus.js';
 import { modelScoreManager } from './ModelScoreManager.js';
+import {
+    createNvidiaModelEntries,
+    isNvidiaChatModel,
+    limitCandidatesByProvider,
+} from './ModelCatalog.js';
 
 export { modelScoreManager };
 
 export const OLLAMA_URL = 'http://127.0.0.1:11434/api/chat';
 export const NVIDIA_BASE_URL = 'https://integrate.api.nvidia.com/v1';
+const NVIDIA_MODEL_CACHE_TTL_MS = 10 * 60_000;
+const MAX_NVIDIA_CANDIDATES = 4;
+const NVIDIA_REQUEST_TIMEOUT_MS = 30_000;
 
 // ── Model Registry (NVIDIA-first using live models from GET /v1/models) ─────
 export const MODELS = {
-    ROUTER:   'poolside/laguna-xs-2.1',                // verified ~1.1s non-reasoning JSON classifier
+    ROUTER:   'poolside/laguna-xs-2.1',                // fastest clean JSON router (~1.5s, 0 JSON failures)
+    DESKTOP:  'poolside/laguna-xs-2.1',                // fastest clean JSON GUI planner without Invalid JSON retries
     REACTIVE: 'nvidia/nemotron-3.5-lightning-30b-a3b',  // chat / streaming answers
     COMPLEX:  'qwen/qwen4-35b-a3b',                     // coding + multi-step planning (~2.3s)
     VERIFY:   'qwen/qwen4-35b-a3b',                     // starcoder2-15b returns 404 on this account
@@ -20,7 +29,7 @@ export const MODELS = {
     EMBED:    'nvidia/nemotron-3.5-embed-1b',           // vector embeddings
 };
 
-// All 33 models returned by NVIDIA /v1/models (dynamically refreshed at runtime)
+// Bundled offline catalog only; the authenticated NVIDIA endpoint is the source of truth.
 export const NVIDIA_FALLBACK_CATALOG = [
     'nvidia/nemotron-3.5-lightning-30b-a3b',
     'qwen/qwen4-35b-a3b',
@@ -67,9 +76,9 @@ export const ROLE_FALLBACK_POOLS = {
     ],
     DESKTOP: [
         'poolside/laguna-xs-2.1',
+        'thinkingmachines/inkling-2-mini',
         'qwen/qwen4-35b-a3b',
         'nvidia/nemotron-3.5-lightning-30b-a3b',
-        'thinkingmachines/inkling-2-mini',
     ],
     REACTIVE: [
         'nvidia/nemotron-3.5-lightning-30b-a3b',
@@ -100,15 +109,6 @@ export const ROLE_FALLBACK_POOLS = {
 // Keep ModelScoreManager baseScores synced with active pools on module load
 modelScoreManager.syncRolePools(ROLE_FALLBACK_POOLS);
 
-function classifyNvidiaModelRole(id) {
-    const low = id.toLowerCase();
-    if (/embed|nvclip|arctic-embed/.test(low)) return 'embedding';
-    if (/super-vl|omni|cosmos-reason|vlm|video-detector/.test(low)) return 'vision';
-    if (/guard|pii|safety/.test(low)) return 'safety';
-    if (/starcoder|coder|laguna/.test(low)) return 'coding';
-    return 'chat';
-}
-
 export function getNvidiaApiKey(workspaceDir = process.cwd()) {
     if (process.env.NVIDIA_API_KEY) return process.env.NVIDIA_API_KEY;
     if (process.env.image && process.env.image.startsWith('nvapi-')) return process.env.image;
@@ -135,6 +135,14 @@ export function getNvidiaApiKey(workspaceDir = process.cwd()) {
 
 let _ollamaCache = { models: [], checkedAt: 0 };
 const OLLAMA_CACHE_TTL_MS = 30_000;
+let cachedInstalledModels = null;
+let lastCheckTime = 0;
+let modelCatalogStatus = {
+    provider: 'unknown',
+    source: 'unknown',
+    checkedAt: null,
+    error: null,
+};
 
 export async function getLocalOllamaModels({ force = false } = {}) {
     const now = Date.now();
@@ -153,8 +161,10 @@ export async function getLocalOllamaModels({ force = false } = {}) {
             name: m.name,
             size: m.size,
             format: m.details?.format || 'gguf',
+            provider: 'ollama',
             parameterSize: m.details?.parameter_size || 'N/A',
-            quantizationLevel: m.details?.quantization_level || 'N/A'
+            quantizationLevel: m.details?.quantization_level || 'N/A',
+            supportsChat: true,
         }));
         _ollamaCache = { models, checkedAt: now };
         return models;
@@ -173,45 +183,73 @@ export async function getInstalledModels() {
                 headers: { Authorization: `Bearer ${nvKey}` },
                 signal: AbortSignal.timeout(8_000),
             });
-            if (res.ok) {
-                const data = await res.json();
-                const ids = (data.data || []).map(m => m.id).sort();
-                if (ids.length > 0) {
-                    return ids.map(id => ({
-                        name: id,
-                        size: 0,
-                        format: 'nvidia-nim',
-                        parameterSize: classifyNvidiaModelRole(id),
-                        quantizationLevel: 'cloud-api',
-                    }));
-                }
+            if (!res.ok) {
+                throw new Error(`NVIDIA model catalog returned HTTP ${res.status}`);
             }
-        } catch {}
-        // Return static catalog of all 33 models if list call times out
-        return NVIDIA_FALLBACK_CATALOG.map(id => ({
-            name: id,
-            size: 0,
-            format: 'nvidia-nim',
-            parameterSize: classifyNvidiaModelRole(id),
-            quantizationLevel: 'cloud-api',
-        }));
+            const data = await res.json();
+            const models = createNvidiaModelEntries(data);
+            if (models.length === 0) {
+                throw new Error('NVIDIA model catalog response contained no model IDs');
+            }
+            modelCatalogStatus = {
+                provider: 'nvidia',
+                source: 'api',
+                checkedAt: new Date().toISOString(),
+                error: null,
+            };
+            return models;
+        } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            Logger.warn(`[Model Catalog] Could not refresh NVIDIA models: ${detail}`);
+            const cachedNvidiaModels = cachedInstalledModels?.filter(model => model.provider === 'nvidia') || [];
+            modelCatalogStatus = {
+                provider: 'nvidia',
+                source: cachedNvidiaModels.length > 0 ? 'stale' : 'bundled',
+                checkedAt: new Date().toISOString(),
+                error: detail,
+            };
+            return cachedNvidiaModels.length > 0
+                ? cachedNvidiaModels
+                : createNvidiaModelEntries(NVIDIA_FALLBACK_CATALOG, 'bundled');
+        }
     }
 
-    return getLocalOllamaModels();
+    const models = await getLocalOllamaModels();
+    modelCatalogStatus = {
+        provider: 'ollama',
+        source: models.length > 0 ? 'local' : 'unavailable',
+        checkedAt: new Date().toISOString(),
+        error: models.length > 0 ? null : 'No NVIDIA API key or local Ollama models are available.',
+    };
+    return models;
 }
 
-let cachedInstalledModels = null;
-let lastCheckTime = 0;
-
-export async function refreshInstalledModels() {
+export async function refreshInstalledModels({ force = false } = {}) {
     const now = Date.now();
-    if (cachedInstalledModels && (now - lastCheckTime < 15000)) {
+    if (!force && cachedInstalledModels && (now - lastCheckTime < NVIDIA_MODEL_CACHE_TTL_MS)) {
         return cachedInstalledModels;
     }
     const list = await getInstalledModels();
     cachedInstalledModels = list;
     lastCheckTime = now;
+    if (modelCatalogStatus.provider === 'nvidia' &&
+        (modelCatalogStatus.source === 'api' || modelCatalogStatus.source === 'stale')) {
+        const chatModels = list
+            .filter(model => model.provider === 'nvidia' && model.supportsChat)
+            .map(model => model.name);
+        const rolePools = Object.fromEntries(
+            Object.entries(ROLE_FALLBACK_POOLS).map(([role, pool]) => [
+                role,
+                [...new Set([...pool, ...chatModels])],
+            ])
+        );
+        modelScoreManager.syncRolePools(rolePools);
+    }
     return list;
+}
+
+export function getModelCatalogStatus() {
+    return { ...modelCatalogStatus };
 }
 
 function pickBestInstalledMatch(requestedModel, installed) {
@@ -311,10 +349,12 @@ function emitChunkedStream(text, onToken, chunkSize = 20) {
     bus.emit(AGENT_EVENTS.STREAM_DONE, { totalTokens: text.length });
 }
 
-function isNetworkFailure(err) {
+export function isNetworkFailure(err) {
     const msg = String(err?.message || '');
     const code = String(err?.cause?.code || '');
-    return msg === 'fetch failed' || /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET/i.test(code);
+    return msg === 'fetch failed'
+        || /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|ENETUNREACH|UND_ERR_/i.test(code)
+        || /unable to connect|network is unreachable|name resolution|dns/i.test(msg);
 }
 
 function inferRoleFromModel(model) {
@@ -325,16 +365,29 @@ function inferRoleFromModel(model) {
 }
 
 // ── Single-Provider Model Invokers ──────────────────────────────────────────
-async function invokeNvidiaOnce(messages, apiKey, modelName, { stream = false, onToken = null, signal = null, timeoutMs = null, maxTokens = null, role = null } = {}) {
+const jsonModeUnsupportedModels = new Set();
+
+async function invokeNvidiaOnce(messages, apiKey, modelName, { stream = false, onToken = null, signal = null, timeoutMs = null, maxTokens = null, role = null, jsonFormat = false } = {}) {
     const NVIDIA_NIM_URL = `${NVIDIA_BASE_URL}/chat/completions`;
-    const defaultTimeout = role === 'ROUTER' || role === 'VISION_FALLBACK'
-        ? 8_000
-        : (stream ? 25_000 : 15_000);
+    const defaultTimeout = NVIDIA_REQUEST_TIMEOUT_MS;
     const effectiveTimeout = timeoutMs ?? defaultTimeout;
-    const effectiveMaxTokens = maxTokens ?? (role === 'ROUTER' ? 512 : 2048);
+    const effectiveMaxTokens = maxTokens ?? (role === 'ROUTER' ? 1024 : 2048);
     const { controller, cleanup } = createLinkedAbortController(signal, effectiveTimeout);
+    const useJsonObject = Boolean(jsonFormat && !stream && !jsonModeUnsupportedModels.has(modelName));
 
     try {
+        const body = {
+            model: modelName,
+            messages,
+            temperature: role === 'ROUTER' ? 0.0 : (stream ? 0.5 : 0.4),
+            top_p: 0.95,
+            max_tokens: effectiveMaxTokens,
+            stream,
+        };
+        if (useJsonObject) {
+            body.response_format = { type: 'json_object' };
+        }
+
         const res = await fetch(NVIDIA_NIM_URL, {
             method: 'POST',
             headers: {
@@ -342,20 +395,17 @@ async function invokeNvidiaOnce(messages, apiKey, modelName, { stream = false, o
                 'Content-Type': 'application/json',
                 'Accept': stream ? 'text/event-stream' : 'application/json',
             },
-            body: JSON.stringify({
-                model: modelName,
-                messages,
-                temperature: role === 'ROUTER' ? 0.0 : (stream ? 0.5 : 0.4),
-                top_p: 0.95,
-                max_tokens: effectiveMaxTokens,
-                stream,
-            }),
+            body: JSON.stringify(body),
             signal: controller.signal,
         });
-        cleanup();
 
         if (!res.ok) {
             const errText = await res.text().catch(() => '');
+            if (useJsonObject && res.status === 400 && /response_format|json_object|unsupported|invalid/i.test(errText)) {
+                jsonModeUnsupportedModels.add(modelName);
+                cleanup();
+                return invokeNvidiaOnce(messages, apiKey, modelName, { stream, onToken, signal, timeoutMs, maxTokens, role, jsonFormat: false });
+            }
             return { text: null, networkDown: false, error: `HTTP ${res.status}: ${errText.slice(0, 120)}` };
         }
 
@@ -402,12 +452,13 @@ async function invokeNvidiaOnce(messages, apiKey, modelName, { stream = false, o
         }
         return { text: null, networkDown: false, error: 'Empty stream response' };
     } catch (err) {
-        cleanup();
         if (signal?.aborted) return { text: null, networkDown: false, aborted: true, error: 'Aborted' };
         if (err?.name === 'AbortError' || /aborted/i.test(String(err?.message || ''))) {
-            return { text: null, networkDown: false, error: `Request timed out after ${effectiveTimeout}ms` };
+            return { text: null, networkDown: false, error: `NVIDIA NIM request timed out after ${effectiveTimeout}ms` };
         }
         return { text: null, networkDown: isNetworkFailure(err), error: err.message };
+    } finally {
+        cleanup();
     }
 }
 
@@ -424,7 +475,6 @@ async function invokeOllamaOnce(messages, modelName, { jsonFormat = false, strea
             body: JSON.stringify(payload),
             signal: controller.signal,
         });
-        cleanup();
 
         if (!res.ok) {
             return { text: null, networkDown: false, error: `Ollama HTTP ${res.status}: ${res.statusText}` };
@@ -479,13 +529,14 @@ async function invokeOllamaOnce(messages, modelName, { jsonFormat = false, strea
             ? { text: fullText, networkDown: false, error: null }
             : { text: null, networkDown: false, error: 'Empty stream response' };
     } catch (err) {
-        cleanup();
         if (signal?.aborted) return { text: null, networkDown: false, aborted: true, error: 'Aborted' };
         if (err?.name === 'AbortError' || /aborted/i.test(String(err?.message || ''))) {
             return { text: null, networkDown: false, error: `Ollama request timed out after ${effectiveTimeout}ms` };
         }
         const cause = err.cause ? ` | ${err.cause.code ?? err.cause.message ?? err.cause}` : '';
         return { text: null, networkDown: isNetworkFailure(err), error: `${err.message}${cause}` };
+    } finally {
+        cleanup();
     }
 }
 
@@ -501,6 +552,7 @@ export function buildFallbackCandidates({
     fallbackModels = [],
     nvKey = null,
     localOllamaNames = [],
+    preferModel = false,
 } = {}) {
     const candidates = [];
     const seen = new Set();
@@ -556,7 +608,13 @@ export function buildFallbackCandidates({
     }
 
     const primaryProv = isLocalPrimary ? 'ollama' : 'nvidia';
-    return modelScoreManager.rankCandidates(candidates, resolvedRole, primaryProv);
+    const ranked = modelScoreManager.rankCandidates(
+        candidates,
+        resolvedRole,
+        primaryProv,
+        preferModel ? model : null
+    );
+    return limitCandidatesByProvider(ranked, { nvidia: MAX_NVIDIA_CANDIDATES });
 }
 
 /**
@@ -569,6 +627,7 @@ export function buildFallbackCandidates({
  * @param {string} [options.model] - Primary model name (defaults to MODELS.REACTIVE)
  * @param {string} [options.role] - Role key ('ROUTER' | 'REACTIVE' | 'COMPLEX' | 'VERIFY')
  * @param {string[]} [options.fallbackModels] - Extra fallback model names
+ * @param {boolean} [options.preferModel=false] - Prefer the requested model unless it is cooling down
  * @param {boolean} [options.jsonFormat=false] - Request JSON output format
  * @param {boolean} [options.validateJson=false] - Retry next fallback if extractJson() returns null
  * @param {boolean} [options.stream=false] - Stream tokens via onToken and EventBus
@@ -583,6 +642,7 @@ export async function executeModelWithFallback(messages, options = {}) {
         model = MODELS.REACTIVE,
         role = null,
         fallbackModels = [],
+        preferModel = false,
         jsonFormat = false,
         validateJson = false,
         stream = false,
@@ -606,6 +666,7 @@ export async function executeModelWithFallback(messages, options = {}) {
         model,
         role: resolvedRole,
         fallbackModels,
+        preferModel,
         nvKey,
         localOllamaNames,
     });
@@ -631,9 +692,11 @@ export async function executeModelWithFallback(messages, options = {}) {
                 timeoutMs,
                 maxTokens,
                 role: resolvedRole,
+                jsonFormat,
             });
             // If SSE streaming failed with no output, try non-streaming on the same cloud model
-            if (stream && !res.text && !res.aborted && !res.networkDown) {
+            if (stream && !res.text && !res.aborted && !res.networkDown &&
+                !/\btimeout\b/i.test(String(res.error || ''))) {
                 const textRes = await invokeNvidiaOnce(messages, nvKey, candidate.model, {
                     stream: false,
                     signal,
@@ -744,7 +807,7 @@ export async function callOllamaStream(messages, model = MODELS.REACTIVE, onToke
 }
 
 // ── Convenience model wrappers ──────────────────────────────────────────────
-export const routerModel   = (msgs, json = true, signal = null) => callOllama(msgs, MODELS.ROUTER,   json, signal, { role: 'ROUTER', validateJson: json, maxTokens: json ? 512 : 1024, timeoutMs: 8_000 });
+export const routerModel   = (msgs, json = true, signal = null) => callOllama(msgs, MODELS.ROUTER,   json, signal, { role: 'ROUTER', validateJson: json, maxTokens: json ? 512 : 1024, timeoutMs: NVIDIA_REQUEST_TIMEOUT_MS });
 export const reactModel    = (msgs, signal = null)              => callOllamaStream(msgs, MODELS.REACTIVE, null, signal, { role: 'REACTIVE' });
 export const complexModel  = (msgs, json = true, signal = null) => callOllama(msgs, MODELS.COMPLEX,  json, signal, { role: 'COMPLEX' });
 export const verifyModel   = (msgs, signal = null)              => callOllama(msgs, MODELS.VERIFY,   false, signal, { role: 'VERIFY' });
@@ -753,6 +816,9 @@ export const verifyModel   = (msgs, signal = null)              => callOllama(ms
 export async function callNvidiaText(messages, nvidiaApiKey = null, signal = null, preferredModel = null) {
     const key = nvidiaApiKey || getNvidiaApiKey();
     if (!key) return null;
+    const catalogModels = (await refreshInstalledModels())
+        .filter(item => item.provider === 'nvidia' && item.catalogSource !== 'bundled' && item.supportsChat)
+        .map(item => item.name);
 
     const basePool = [
         process.env.NVIDIA_CHAT_MODEL,
@@ -762,12 +828,19 @@ export async function callNvidiaText(messages, nvidiaApiKey = null, signal = nul
         'nvidia/nemotron-3-ultra-550b-a55b',
     ].filter(Boolean);
 
-    const rawModels = preferredModel && !String(preferredModel).includes(':')
-        ? [preferredModel, ...basePool.filter(m => m !== preferredModel)]
-        : basePool;
-    const modelsToTry = modelScoreManager
-        .rankCandidates(rawModels.map(m => ({ provider: 'nvidia', model: m })), 'REACTIVE', 'nvidia')
-        .map(c => c.model);
+    const rawModels = [...new Set([
+        ...(preferredModel && !String(preferredModel).includes(':') ? [preferredModel] : []),
+        ...basePool,
+        ...catalogModels,
+    ])];
+    const modelsToTry = limitCandidatesByProvider(
+        modelScoreManager.rankCandidates(
+            rawModels.map(m => ({ provider: 'nvidia', model: m })),
+            'REACTIVE',
+            'nvidia'
+        ),
+        { nvidia: MAX_NVIDIA_CANDIDATES }
+    ).map(candidate => candidate.model);
 
     for (let i = 0; i < modelsToTry.length; i++) {
         const modelName = modelsToTry[i];
@@ -789,6 +862,9 @@ export async function callNvidiaText(messages, nvidiaApiKey = null, signal = nul
 export async function callNvidiaStream(messages, nvidiaApiKey = null, preferredModel = null, onToken = null, signal = null) {
     const key = nvidiaApiKey || getNvidiaApiKey();
     if (!key) return null;
+    const catalogModels = (await refreshInstalledModels())
+        .filter(item => item.provider === 'nvidia' && item.catalogSource !== 'bundled' && item.supportsChat)
+        .map(item => item.name);
 
     const basePool = [
         process.env.NVIDIA_CHAT_MODEL,
@@ -798,12 +874,19 @@ export async function callNvidiaStream(messages, nvidiaApiKey = null, preferredM
         'nvidia/nemotron-3-ultra-550b-a55b',
     ].filter(Boolean);
 
-    const rawModels = preferredModel && !String(preferredModel).includes(':')
-        ? [preferredModel, ...basePool.filter(m => m !== preferredModel)]
-        : basePool;
-    const modelsToTry = modelScoreManager
-        .rankCandidates(rawModels.map(m => ({ provider: 'nvidia', model: m })), 'REACTIVE', 'nvidia')
-        .map(c => c.model);
+    const rawModels = [...new Set([
+        ...(preferredModel && !String(preferredModel).includes(':') ? [preferredModel] : []),
+        ...basePool,
+        ...catalogModels,
+    ])];
+    const modelsToTry = limitCandidatesByProvider(
+        modelScoreManager.rankCandidates(
+            rawModels.map(m => ({ provider: 'nvidia', model: m })),
+            'REACTIVE',
+            'nvidia'
+        ),
+        { nvidia: MAX_NVIDIA_CANDIDATES }
+    ).map(candidate => candidate.model);
 
     for (let i = 0; i < modelsToTry.length; i++) {
         const modelName = modelsToTry[i];

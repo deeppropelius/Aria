@@ -24,6 +24,11 @@ Thumbs.db
 # Misc
 coverage/
 *.log
+**/__pycache__/
+*.pyc
+windows/*/bin/
+windows/*/obj/
+server/.aria-triggers.json
 
 # Public assets (optional – keep source files)
 # public/*.png

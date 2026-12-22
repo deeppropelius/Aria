@@ -9,6 +9,7 @@ import SettingsPage from './pages/SettingsPage';
 import LogTerminal from './components/LogTerminal';
 import SleepClock from './components/SleepClock';
 import { announceTaskUpdate } from './utils/taskNotifications';
+import { formatTextForSpeech } from './utils/speechText';
 import './index.css';
 
 if (typeof window !== 'undefined') {
@@ -22,35 +23,159 @@ function App() {
     const [logs, setLogs] = useState([]);
     const [workspaceDir, setWorkspaceDir] = useState('');
     const [installedModels, setInstalledModels] = useState([]);
+    const [modelCatalogStatus, setModelCatalogStatus] = useState({ provider: 'unknown', source: 'unknown' });
     const [visionStatus, setVisionStatus] = useState({ enabled: false, paused: false, latestWindow: null, latestContext: null });
     const [desktopStatus, setDesktopStatus] = useState({ enabled: false, requireConfirmation: true, pending: [] });
     const [pendingAction, setPendingAction] = useState(null);
     const [modelScores, setModelScores] = useState({ scores: [], updatedAt: null });
+    const [triggers, setTriggers] = useState([]);
     const [profile, setProfile] = useState({
         user_name: 'Deep Rajput',
         operating_system: 'Windows',
         preferred_programming_languages: ['javascript', 'python'],
-        preferences: { theme: 'dark' },
+        preferences: { theme: 'dark', defaultWindowsNotification: true },
         known_facts: []
     });
     const profileRef = useRef(profile);
+    const activePageRef = useRef(activePage);
+    const chatAudioRef = useRef(null);
+    const activeChatTtsReqRef = useRef(null);
+
+    const [chatVoiceOutput, setChatVoiceOutput] = useState(() => {
+        try { return localStorage.getItem('aria_chat_voice_output') === '1'; } catch { return false; }
+    });
+    const chatVoiceOutputRef = useRef(chatVoiceOutput);
 
     useEffect(() => {
         profileRef.current = profile;
     }, [profile]);
 
-    const announcePipelineUpdate = (completed) => {
+    useEffect(() => {
+        activePageRef.current = activePage;
+    }, [activePage]);
+
+    useEffect(() => {
+        chatVoiceOutputRef.current = chatVoiceOutput;
+        try { localStorage.setItem('aria_chat_voice_output', chatVoiceOutput ? '1' : '0'); } catch {}
+    }, [chatVoiceOutput]);
+
+    const toggleChatVoiceOutput = () => {
+        setChatVoiceOutput(prev => {
+            const next = !prev;
+            if (!next) {
+                activeChatTtsReqRef.current = null;
+                if (chatAudioRef.current) {
+                    try { chatAudioRef.current.pause(); } catch {}
+                    chatAudioRef.current = null;
+                }
+                try { window.speechSynthesis?.cancel(); } catch {}
+            }
+            return next;
+        });
+    };
+
+    const sanitizeTextForSpeech = (rawText) => formatTextForSpeech(rawText, { maxChars: 520 });
+
+    const speakWithAriaVoice = (rawText) => {
+        const cleanText = sanitizeTextForSpeech(rawText);
+        if (!cleanText || activePageRef.current === 'orb') return;
+
+        const prefs = profileRef.current?.preferences || {};
+        const rate = prefs.voiceRate ?? 1.0;
+        const pitch = prefs.voicePitch ?? 1.0;
+        const voice = prefs.voiceName || 'en-US-AvaNeural';
+
+        if (chatAudioRef.current) {
+            try { chatAudioRef.current.pause(); } catch {}
+            chatAudioRef.current = null;
+        }
+        try { window.speechSynthesis?.cancel(); } catch {}
+
+        const fallbackBrowserSpeak = () => {
+            if (typeof window !== 'undefined' && window.speechSynthesis && window.SpeechSynthesisUtterance) {
+                const u = new window.SpeechSynthesisUtterance(cleanText);
+                u.rate = rate;
+                u.pitch = pitch;
+                window.speechSynthesis.speak(u);
+            }
+        };
+
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            const reqId = `chat_tts_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            activeChatTtsReqRef.current = reqId;
+            let settled = false;
+            const cleanup = () => {
+                clearTimeout(timeoutId);
+                window.removeEventListener('tts:audio', onAudio);
+                window.removeEventListener('tts:error', onErr);
+            };
+            const onAudio = (e) => {
+                if (e.detail?.requestId !== reqId) return;
+                settled = true;
+                cleanup();
+                if (activeChatTtsReqRef.current !== reqId || !e.detail?.audio) return;
+                try {
+                    const bin = atob(e.detail.audio);
+                    const bytes = new Uint8Array(bin.length);
+                    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                    const url = URL.createObjectURL(new Blob([bytes], { type: e.detail.mimeType || 'audio/mpeg' }));
+                    const audio = new Audio(url);
+                    chatAudioRef.current = audio;
+                    audio.onended = () => { URL.revokeObjectURL(url); if (chatAudioRef.current === audio) chatAudioRef.current = null; };
+                    audio.onerror = () => { URL.revokeObjectURL(url); if (chatAudioRef.current === audio) chatAudioRef.current = null; fallbackBrowserSpeak(); };
+                    audio.play().catch(() => { URL.revokeObjectURL(url); fallbackBrowserSpeak(); });
+                } catch {
+                    fallbackBrowserSpeak();
+                }
+            };
+            const onErr = (e) => {
+                if (e.detail?.requestId && e.detail.requestId !== reqId) return;
+                settled = true;
+                cleanup();
+                fallbackBrowserSpeak();
+            };
+            const timeoutId = setTimeout(() => {
+                if (settled) return;
+                cleanup();
+                fallbackBrowserSpeak();
+            }, 10_000);
+            window.addEventListener('tts:audio', onAudio);
+            window.addEventListener('tts:error', onErr);
+            try {
+                wsRef.current.send(JSON.stringify({ type: 'tts:speak', requestId: reqId, text: cleanText, voice, rate, pitch }));
+                return;
+            } catch {
+                cleanup();
+            }
+        }
+        fallbackBrowserSpeak();
+    };
+
+    const announcePipelineUpdate = (completed, outputText = '') => {
         const preferences = profileRef.current?.preferences || {};
+        const isOrbActive = activePageRef.current === 'orb';
+        const wantsChatVoice = Boolean(chatVoiceOutputRef.current) && !isOrbActive;
+        const wantsTaskSpeech = Boolean(preferences.taskSpeech) && !isOrbActive;
+
+        const shortNotice = completed
+            ? 'Aria finished your task.'
+            : 'Aria could not complete your task. Check the app for details.';
+
+        // Desktop notification only when tab is hidden; browser speech only as fallback if WS TTS isn't speaking
         const result = announceTaskUpdate({
             title: completed ? 'Aria task complete' : 'Aria needs attention',
-            body: completed
-                ? 'Aria finished your task.'
-                : 'Aria could not complete your task. Check the app for details.',
+            body: shortNotice,
             desktopNotifications: preferences.taskNotifications ?? false,
-            spokenAlerts: preferences.taskSpeech ?? false,
+            spokenAlerts: false,
             rate: preferences.voiceRate ?? 1,
             pitch: preferences.voicePitch ?? 1,
         });
+
+        if (wantsChatVoice) {
+            speakWithAriaVoice(outputText || shortNotice);
+        } else if (wantsTaskSpeech) {
+            speakWithAriaVoice(shortNotice);
+        }
 
         if (result.speechUnavailable) {
             console.warn('[Task notifications] Speech synthesis is unavailable in this browser.');
@@ -58,7 +183,11 @@ function App() {
     };
 
     const [pipelineState, setPipelineState] = useState({
-        input: { status: 'done', detail: 'Waiting...', badge: 'IDLE' },
+        runStatus: 'idle',
+        startedAt: null,
+        completedAt: null,
+        execution: { mode: null, toolsCalled: 0, toolsCompleted: 0, retries: 0 },
+        input: { status: 'idle', detail: 'Waiting for a run...', badge: 'IDLE' },
         context: { status: '', detail: '-', badge: '-' },
         router: { status: '', detail: '-', badge: '-' },
         exec: { status: '', detail: '-', badge: '-' },
@@ -105,22 +234,57 @@ function App() {
     const activeSession = sessions.find(s => s.id === activeSessionId) || sessions[0];
     const messages = activeSession.messages;
 
+    const inferSessionCategory = (text = '') => {
+        const t = String(text || '').toLowerCase();
+        if (/\b(image|picture|draw|generate.*img|wallpaper|flux)\b/.test(t)) return 'image';
+        if (/\b(search|web|google|youtube|find online|news)\b/.test(t)) return 'search';
+        if (/\b(window|tab|tabs|chrome|brave|spotify|open |click|type|app)\b/.test(t)) return 'desktop';
+        if (/\b(timer|notify|notification|remind|trigger|schedule|sec|minute|wake)\b/.test(t)) return 'timer';
+        if (/\b(code|script|python|node|npm|git|terminal|bug|fix)\b/.test(t)) return 'code';
+        if (/\b(setting|theme|model|profile|config)\b/.test(t)) return 'settings';
+        return 'chat';
+    };
+
+    const isPlaceholderTitle = (t = '') => {
+        const s = String(t || '').trim().toLowerCase();
+        return !s || s === 'new chat' || s === 'welcome chat' || /^(hi+|hey+|hello+|yo|sup)[!.?]*$/.test(s);
+    };
+
     const setMessages = (update) => {
         const currentActiveId = activeSessionIdRef.current;
+        let pendingNamingPayload = null;
         setSessions(prev => {
             const updated = prev.map(s => {
                 if (s.id === currentActiveId) {
                     const newMessages = typeof update === 'function' ? update(s.messages) : update;
                     let title = s.title;
-                    if (s.title === 'Welcome Chat' || s.title === 'New Chat') {
-                        const firstUserMsg = newMessages.find(m => m.sender === 'user');
-                        if (firstUserMsg) {
-                            title = firstUserMsg.text.slice(0, 24) + (firstUserMsg.text.length > 24 ? '...' : '');
-                        }
+                    let iconCategory = s.iconCategory || 'chat';
+                    const meaningfulUserMsg = newMessages.find(m => m.sender === 'user' && !isPlaceholderTitle(m.text))
+                        || newMessages.find(m => m.sender === 'user');
+                    if (isPlaceholderTitle(s.title) && meaningfulUserMsg) {
+                        title = meaningfulUserMsg.text.slice(0, 28) + (meaningfulUserMsg.text.length > 28 ? '...' : '');
+                        iconCategory = inferSessionCategory(meaningfulUserMsg.text);
+                    } else if (!s.iconCategory && meaningfulUserMsg) {
+                        iconCategory = inferSessionCategory(meaningfulUserMsg.text);
                     }
+
+                    const finishedExchange = newMessages.some(m => m.sender === 'user') &&
+                        newMessages.some(m => m.sender === 'ai' && m.id !== 'welcome' && m.id !== 'ai-pending');
+                    if (!s.aiNamed && finishedExchange && meaningfulUserMsg && !isPlaceholderTitle(meaningfulUserMsg.text)) {
+                        pendingNamingPayload = {
+                            sessionId: s.id,
+                            messages: newMessages
+                                .filter(m => m.id !== 'welcome' && m.id !== 'ai-pending')
+                                .slice(0, 4)
+                                .map(m => ({ sender: m.sender, text: m.text })),
+                        };
+                    }
+
                     return {
                         ...s,
                         title,
+                        iconCategory,
+                        aiNamed: pendingNamingPayload ? true : Boolean(s.aiNamed),
                         messages: newMessages
                     };
                 }
@@ -129,6 +293,16 @@ function App() {
             localStorage.setItem('aria_chat_sessions', JSON.stringify(updated));
             return updated;
         });
+
+        if (pendingNamingPayload && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            try {
+                wsRef.current.send(JSON.stringify({
+                    type: 'chat:name_session',
+                    sessionId: pendingNamingPayload.sessionId,
+                    messages: pendingNamingPayload.messages,
+                }));
+            } catch {}
+        }
     };
 
     const createNewSession = () => {
@@ -218,7 +392,11 @@ function App() {
 
     const resetStages = () => {
         const initialPipeline = {
-            input: { status: 'active', detail: 'Waiting...', badge: 'ACTIVE' },
+            runStatus: 'running',
+            startedAt: Date.now(),
+            completedAt: null,
+            execution: { mode: null, toolsCalled: 0, toolsCompleted: 0, retries: 0 },
+            input: { status: 'active', detail: 'Waiting...', badge: 'ACTIVE', startedAt: Date.now() },
             context: { status: '', detail: '-', badge: '-' },
             router: { status: '', detail: '-', badge: '-' },
             exec: { status: '', detail: '-', badge: '-' },
@@ -232,28 +410,38 @@ function App() {
         } : m));
     };
 
-    const setStage = (name, detail, status) => {
-        const badge = status.toUpperCase();
-        setPipelineState(prev => ({
-            ...prev,
-            [name]: {
+    const setStage = (name, detail, status, meta = {}) => {
+        const badge = meta.badge || status.toUpperCase();
+        const updateStage = (previous) => {
+            const current = previous[name] || {};
+            const startedAt = status === 'active'
+                ? (current.startedAt || Date.now())
+                : current.startedAt;
+            return {
+                ...current,
+                ...meta,
                 status,
-                detail: detail || prev[name].detail,
-                badge
-            }
-        }));
+                detail: detail || current.detail || '-',
+                badge,
+                startedAt,
+                durationMs: status === 'done' || status === 'error'
+                    ? (startedAt ? Date.now() - startedAt : current.durationMs)
+                    : current.durationMs,
+            };
+        };
+        setPipelineState(prev => ({ ...prev, [name]: updateStage(prev) }));
 
         setMessages(prev => prev.map(m => m.id === 'ai-pending' ? {
             ...m,
-            pipeline: m.pipeline ? {
-                ...m.pipeline,
-                [name]: {
-                    status,
-                    detail: detail || m.pipeline[name].detail,
-                    badge
-                }
-            } : null
+            pipeline: m.pipeline ? { ...m.pipeline, [name]: updateStage(m.pipeline) } : null
         } : m));
+    };
+
+    const updatePipelineMeta = (updates) => {
+        setPipelineState(prev => ({ ...prev, ...updates }));
+        setMessages(prev => prev.map(m => m.id === 'ai-pending' && m.pipeline
+            ? { ...m, pipeline: { ...m.pipeline, ...updates } }
+            : m));
     };
 
     useEffect(() => {
@@ -417,6 +605,7 @@ function App() {
                         if (evt.payload.workspaceDir) setWorkspaceDir(evt.payload.workspaceDir);
                         if (evt.payload.profile) setProfile(evt.payload.profile);
                         if (evt.payload.installedModels) setInstalledModels(evt.payload.installedModels);
+                        if (evt.payload.modelCatalogStatus) setModelCatalogStatus(evt.payload.modelCatalogStatus);
                         if (evt.payload.visionStatus) setVisionStatus(evt.payload.visionStatus);
                         if (evt.payload.desktopStatus) {
                             setDesktopStatus(evt.payload.desktopStatus);
@@ -425,6 +614,11 @@ function App() {
                         }
                         if (evt.payload.modelScores) {
                             setModelScores(evt.payload.modelScores);
+                        }
+                        if (Array.isArray(evt.payload.triggers)) {
+                            setTriggers(evt.payload.triggers);
+                        } else if (ws.readyState === WebSocket.OPEN) {
+                            try { ws.send(JSON.stringify({ type: 'trigger:list' })); } catch {}
                         }
                         if (evt.payload.plugins) {
                             window.aria_synced_plugins = evt.payload.plugins;
@@ -498,6 +692,9 @@ function App() {
                     }
                     else if (evt.type === 'settings:installed_models') {
                         if (evt.payload.installedModels) setInstalledModels(evt.payload.installedModels);
+                        if (evt.payload.modelCatalogStatus) setModelCatalogStatus(evt.payload.modelCatalogStatus);
+                        if (evt.payload.modelScores) setModelScores(evt.payload.modelScores);
+                        window.dispatchEvent(new CustomEvent('settings:models_refreshed', { detail: evt.payload }));
                     }
                     else if (evt.type === 'log') {
                         const cleanMsg = evt.message.replace(/\x1b\[[0-9;]*m/g, '');
@@ -530,46 +727,91 @@ function App() {
                     else if (evt.type === 'input:received') {
                         activeMessageLogsRef.current = [];
                         resetStages();
-                        setStage('input', `Prompt: "${evt.payload.input}"`, 'done');
-                        setStage('context', 'Building context...', 'active');
+                        setStage('input', `Prompt received: "${evt.payload.input}"`, 'done', { phase: 'Accepted' });
+                        setStage('context', 'Preparing memory and workspace context...', 'active', { phase: 'Loading context' });
                     }
                     else if (evt.type === 'context:built') {
-                        setStage('context', `${evt.payload.historySize} msg in memory`, 'done');
-                        setStage('router', 'Routing...', 'active');
+                        setStage('context', `${evt.payload.historySize} messages available`, 'done', { phase: 'Context ready' });
+                        setStage('router', 'Classifying intent and selecting a mode...', 'active', { phase: 'Classifying' });
                     }
                     else if (evt.type === 'router:decided' || evt.type === 'router:pre_hit') {
-                        const r = evt.payload.route;
-                        setStage('router', `Mode: ${r.mode.toUpperCase()} (conf: ${r.confidence.toFixed(2)})`, 'done');
-                        setStage('exec', 'Executing...', 'active');
+                        const r = evt.payload.route || evt.payload;
+                        const confidence = Number.isFinite(Number(r.confidence)) ? Number(r.confidence).toFixed(2) : 'n/a';
+                        setStage('router', `Selected ${String(r.mode || 'unknown').toUpperCase()} mode · confidence ${confidence}`, 'done', { phase: 'Route selected' });
+                        setStage('exec', 'Initializing execution...', 'active', { phase: 'Starting' });
+                    }
+                    else if (evt.type === 'exec:started') {
+                        const mode = evt.payload?.mode || 'unknown';
+                        setPipelineState(prev => ({ ...prev, execution: { ...prev.execution, mode } }));
+                        setStage('exec', `Running ${String(mode).toUpperCase()} workflow`, 'active', { phase: 'Executing' });
                     }
                     else if (evt.type === 'exec:tool_called') {
-                        setStage('exec', `Tool: ${evt.payload.tool} ${evt.payload.path || ''}`, 'active');
+                        const tool = evt.payload?.tool || 'tool';
+                        setPipelineState(prev => ({
+                            ...prev,
+                            execution: { ...prev.execution, toolsCalled: prev.execution.toolsCalled + 1 },
+                        }));
+                        setStage('exec', `Running ${tool}${evt.payload.path ? ` · ${evt.payload.path}` : ''}`, 'active', { phase: 'Tool call' });
+                    }
+                    else if (evt.type === 'exec:tool_result') {
+                        setPipelineState(prev => ({
+                            ...prev,
+                            execution: { ...prev.execution, toolsCompleted: prev.execution.toolsCompleted + 1 },
+                        }));
+                        setStage('exec', `${evt.payload?.tool || 'Tool'} completed`, 'active', { phase: 'Tool result' });
+                    }
+                    else if (evt.type === 'exec:tool_error') {
+                        setStage('exec', `${evt.payload?.tool || 'Tool'} failed: ${evt.payload?.error || 'unknown error'}`, 'active', { phase: 'Recovering', badge: 'RETRY' });
+                    }
+                    else if (evt.type === 'reflect:plan_created') {
+                        setStage('exec', 'Execution plan created', 'active', { phase: 'Plan ready' });
+                    }
+                    else if (evt.type === 'reflect:plan_critiqued') {
+                        setStage('exec', 'Reviewing the plan before execution', 'active', { phase: 'Plan review' });
+                    }
+                    else if (evt.type === 'reflect:self_correction') {
+                        setPipelineState(prev => ({
+                            ...prev,
+                            execution: { ...prev.execution, retries: prev.execution.retries + 1 },
+                        }));
+                        setStage('exec', evt.payload?.message || 'Revising the plan after an execution issue', 'active', { phase: 'Self-correction', badge: 'RETRY' });
                     }
                     else if (evt.type === 'exec:done') {
-                        setStage('exec', `Done`, 'done');
-                        setStage('reflect', 'Reflecting...', 'active');
+                        setStage('exec', 'Execution completed', 'done', { phase: 'Complete' });
+                        setStage('reflect', 'Saving trace and updating memory...', 'active', { phase: 'Recording' });
                     }
                     else if (evt.type === 'reflect:verification_done') {
-                        setStage('reflect', `Verification: ${evt.payload.success ? 'Pass' : 'Fail'}`, 'active');
+                        const ok = Boolean(evt.payload?.success);
+                        setStage('exec', `Verification ${ok ? 'passed' : 'reported issues'}${evt.payload?.fileCount ? ` · ${evt.payload.fileCount} files` : ''}`, 'active', {
+                            phase: 'Verification',
+                            badge: ok ? 'VERIFIED' : 'CHECK',
+                        });
                     }
                     else if (evt.type === 'output:ready') {
-                        announcePipelineUpdate(true);
-                        setStage('reflect', `Profile & Trace updated`, 'done');
-                        setStage('output', `Delivered`, 'done');
+                        const finalOut = evt.payload?.output || '';
+                        announcePipelineUpdate(true, finalOut);
+                        setStage('reflect', 'Trace and conversation memory updated', 'done', { phase: 'Recorded' });
+                        setStage('output', 'Response delivered', 'done', { phase: 'Complete' });
+                        updatePipelineMeta({ runStatus: 'completed', completedAt: Date.now() });
 
                         // Finalize current ai pending message, setting text if not streamed
                         setMessages(prev => prev.map(m => m.id === 'ai-pending' ? {
                             ...m,
-                            text: m.text || evt.payload?.output || 'Response delivered.',
+                            text: m.text || finalOut || 'Response delivered.',
                             id: Date.now() + Math.random(), // assign stable ID
                             logs: [...activeMessageLogsRef.current]
                         } : m));
                     }
                     else if (evt.type === 'system:error') {
-                        announcePipelineUpdate(false);
-                        setStage('exec', `Error: ${evt.payload.error}`, 'error');
-                        setStage('reflect', `Error`, 'error');
-                        setStage('output', `Failed`, 'error');
+                        announcePipelineUpdate(false, evt.payload?.error ? `Task failed: ${evt.payload.error}` : '');
+                        const errorStage = String(evt.payload?.stage || '').toLowerCase();
+                        const stageId = errorStage.includes('input') ? 'input'
+                            : errorStage.includes('context') ? 'context'
+                                : errorStage.includes('router') ? 'router' : 'exec';
+                        setStage(stageId, `Failed: ${evt.payload?.error || 'Unknown pipeline error'}`, 'error', { phase: 'Failed' });
+                        updatePipelineMeta({ runStatus: 'failed', completedAt: Date.now() });
+                        if (stageId !== 'reflect') setStage('reflect', 'Skipped after failure', 'idle', { phase: 'Skipped' });
+                        setStage('output', 'Response unavailable', 'error', { phase: 'Failed' });
                         setMessages(prev => prev.map(m => m.id === 'ai-pending' ? {
                             ...m,
                             id: Date.now() + Math.random(),
@@ -656,8 +898,26 @@ function App() {
                         setServerSleeping(isNowSleeping);
                         if (evt.payload?.processStopped) setServerStopped(true);
                     }
+                    else if (evt.type === 'chat:session_named' && evt.payload?.sessionId) {
+                        const { sessionId, title, iconCategory } = evt.payload;
+                        setSessions(prev => {
+                            const updated = prev.map(s => s.id === sessionId ? {
+                                ...s,
+                                title: title || s.title,
+                                iconCategory: iconCategory || s.iconCategory || 'chat',
+                                aiNamed: true,
+                            } : s);
+                            localStorage.setItem('aria_chat_sessions', JSON.stringify(updated));
+                            return updated;
+                        });
+                    }
                     else if (evt.type === 'model:scores' && evt.payload) {
                         setModelScores(evt.payload);
+                    }
+                    else if (['trigger:list', 'trigger:created', 'trigger:updated', 'trigger:cancelled', 'trigger:fired'].includes(evt.type) && evt.payload) {
+                        if (Array.isArray(evt.payload.triggers)) {
+                            setTriggers(evt.payload.triggers);
+                        }
                     }
                     else if (evt.type === 'chat:queued') {
                         // User sent a message while a generation was running — show queued notice
@@ -720,7 +980,16 @@ function App() {
     const toggleVision = () => sendWsCommand(
         visionStatus?.enabled
             ? { type: 'vision:stop', deleteTemp: false }
-            : { type: 'vision:start', options: { allowCloudVision: true, allowCloudOcr: true } }
+            : {
+                type: 'vision:start',
+                options: {
+                    allowLocalOcr: visionStatus?.allowLocalOcr ?? true,
+                    allowCloudOcr: visionStatus?.allowCloudOcr ?? true,
+                    allowCloudVision: visionStatus?.allowCloudVision ?? true,
+                    captureMode: visionStatus?.captureMode || 'active_window',
+                    persistCaptures: visionStatus?.persistCaptures ?? false,
+                },
+            }
     );
 
     const toggleDesktop = () => sendWsCommand(
@@ -903,6 +1172,8 @@ function App() {
                         onToggleVision={toggleVision}
                         onToggleDesktop={toggleDesktop}
                         onTogglePermission={togglePermissionPolicy}
+                        chatVoiceOutput={chatVoiceOutput}
+                        onToggleChatVoiceOutput={toggleChatVoiceOutput}
                     />
                 )}
                  {activePage === 'workbench' && (
@@ -917,6 +1188,7 @@ function App() {
                         visionStatus={visionStatus}
                         desktopStatus={desktopStatus}
                         modelScores={modelScores}
+                        triggers={triggers}
                     />
                 )}
                 {activePage === 'history' && (
@@ -936,6 +1208,8 @@ function App() {
                         wsRef={wsRef}
                         connected={connected}
                         installedModels={installedModels}
+                        modelCatalogStatus={modelCatalogStatus}
+                        modelScores={modelScores}
                     />
                 )}
             </main>

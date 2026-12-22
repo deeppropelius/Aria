@@ -92,7 +92,29 @@ export class UIAutomationService {
 
     findElement(elements, query) {
         if (!Array.isArray(elements) || !query) return null;
-        const q = query.toLowerCase().trim();
+        if (typeof query === 'object') {
+            const automationId = String(query.automationId || '').trim().toLowerCase();
+            const name = String(query.name || query.target || '').trim().toLowerCase();
+            const controlType = String(query.controlType || '').trim().toLowerCase();
+            if (automationId) {
+                const automationMatch = elements.find(e => String(e.automationId || '').toLowerCase() === automationId);
+                if (automationMatch) return automationMatch;
+            }
+            if (name) {
+                const exactName = elements.find(e =>
+                    String(e.name || '').toLowerCase() === name
+                    && (!controlType || String(e.controlType || '').toLowerCase() === controlType)
+                );
+                if (exactName) return exactName;
+                const partialName = elements.find(e =>
+                    String(e.name || '').toLowerCase().includes(name)
+                    && (!controlType || String(e.controlType || '').toLowerCase() === controlType)
+                );
+                if (partialName) return partialName;
+            }
+            return null;
+        }
+        const q = String(query).toLowerCase().trim();
         return elements.find(e => (e.name || '').toLowerCase() === q)
             || elements.find(e => (e.name || '').toLowerCase().includes(q))
             || null;
